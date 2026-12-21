@@ -61,16 +61,13 @@ Window::Window(account::Transport transport, bool login)
         traffic.load();
         loadUpdates();
         loadRuntime();
-        try {
-            guardPending = ml::serviceMode::guardActive();
-            guardConfirmed = guardPending;
-            if (guardPending)
-                log("检测到上次的网络保护规则，重新连接或主动解除后才能恢复网络", Level::Warning);
-        } catch (...) {
-            log("无法核对网络保护状态，请在内核与网络页面检查服务", Level::Warning);
-        }
+        reconcileGuard();
+        if (guardPending)
+            log(guardConfirmed ? "检测到上次的网络保护规则，重新连接或主动解除后才能恢复网络"
+                               : "无法核对上次的网络保护状态，请在设置管理中检查服务", Level::Warning);
         try {
             QSettings prefs(local::dataDir() + "/appearance.ini", QSettings::IniFormat);
+            developerOptions = prefs.value("developerOptions", false).toBool();
             glass = prefs.value("glass", true).toBool();
             sidebarCollapsed = prefs.value("sidebarCollapsed", width() < 840).toBool();
             themeSchedule.read(prefs);
@@ -333,10 +330,9 @@ void Window::leave() {
         if (guardPending) {
             try {
                 ml::serviceMode::releaseGuard();
-                guardPending = false;
-                guardConfirmed = false;
+                recordGuard(false);
             } catch (...) {
-                QMessageBox::warning(this, "网络保护", "网络保护仍可能生效。重新启动匹配版本的服务后，可在内核与网络中解除保护。");
+                QMessageBox::warning(this, "网络保护", "网络保护仍可能生效。重新启动匹配版本的服务后，可在设置管理中解除保护。");
             }
         }
         qApp->quit();
@@ -455,10 +451,14 @@ void Window::render(Page next) {
     // or leaving subscription management restores the compact view.
     if (!accountActive() || (next != Profile && next != Service && next != Devices))
         accountExpanded = false;
-    // A core state change refreshes the header, but must not destroy a live draft.
-    // settingsDetail reparents the same editor into the new page in this case.
-    if (page != next || lightweight || !policyPanel || !policyPanel->property("unsaved").toBool())
-        policyPanel.clear();
+    // Keep both unsaved editors when the settings header or an unrelated card refreshes.
+    for (auto* panel : {&landingPanel, &rulePanel})
+        if (page != next || lightweight || !*panel || !(*panel)->property("unsaved").toBool())
+            panel->clear();
+    if (page != next || lightweight) {
+        networkDraft.reset();
+        portDraft.reset();
+    }
     page = next;
     if (content) {
         layout()->removeWidget(content);

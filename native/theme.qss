@@ -67,6 +67,7 @@ QPushButton[role="node"]:hover {border-color:#a69df8;}
 QPushButton[role="selected"] {border-color:#8070f2;background:#f2efff;}
 QPushButton:disabled,QPushButton[role="subtle"]:disabled,QPushButton[role="primary"]:disabled {background:#f3f3f8;color:#9da4b6;}
 QFrame#route QPushButton:disabled:!checked,QFrame#mode QPushButton:disabled:!checked {background:transparent;color:#9099ae;}
+#serviceModeControls QPushButton:checked,#serviceModeControls QPushButton:checked:disabled,
 QFrame#route QPushButton:checked,QFrame#mode QPushButton:checked,
 QFrame#route QPushButton:checked:disabled,QFrame#mode QPushButton:checked:disabled {background:#6555ed;color:white;font-weight:600;}
 QLineEdit,QTextEdit,QPlainTextEdit,QComboBox,QSpinBox,QTimeEdit {background:white;color:#20263d;border:1px solid #dfe2ed;border-radius:9px;padding:0 10px;min-height:34px;selection-background-color:#6555ed;}

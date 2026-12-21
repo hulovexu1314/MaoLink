@@ -28,15 +28,6 @@ inline QString helpText(const QString& title, int language) {
             "Hệ thống phù hợp với trình duyệt và ứng dụng dùng cài đặt proxy của Windows.\nTUN dùng card mạng ảo cho trò chơi và ứng dụng bỏ qua proxy hệ thống, cần quyền quản trị viên.\nCục bộ cho phép bạn nhập thủ công địa chỉ proxy HTTP hoặc SOCKS5 vào từng ứng dụng.",
             "حالت سیستم مناسب مرورگرها و برنامه‌هایی است که از تنظیمات پروکسی ویندوز پیروی می‌کنند.\nحالت TUN برای بازی‌ها و برنامه‌هایی که پروکسی سیستم را نادیده می‌گیرند از کارت شبکهٔ مجازی استفاده می‌کند و به دسترسی مدیر نیاز دارد.\nدر حالت محلی، نشانی پروکسی HTTP یا SOCKS5 را در هر برنامهٔ دلخواه وارد کنید."
         }},
-        {u"用户模式内核", {
-            "Mihomo 适合含自动组、地理规则或 TUN 的订阅。sing-box 可运行可转换的节点、手选组和基础分流。服务模式固定使用内置 Mihomo。",
-            "Use Mihomo for TUN, automatic groups and geographic rules. sing-box supports compatible nodes, manual groups and basic routing. Service mode uses bundled Mihomo.",
-            "Mihomo 支援 TUN、自動群組及地理規則。sing-box 支援相容節點、手選群組及基本分流。服務模式使用內建 Mihomo。",
-            "TUN, 자동 그룹 및 지역 규칙은 Mihomo를 사용하세요. sing-box는 호환 노드와 수동 그룹, 기본 라우팅을 지원합니다. 서비스 모드는 내장 Mihomo를 사용합니다.",
-            "TUN、自動グループ、地域ルールには Mihomo を使用します。sing-box は互換ノード、手動グループ、基本ルールに対応します。サービスは内蔵 Mihomo を使用します。",
-            "Dùng Mihomo cho TUN, nhóm tự động và quy tắc địa lý. sing-box hỗ trợ nút tương thích, nhóm thủ công và định tuyến cơ bản. Dịch vụ dùng Mihomo tích hợp.",
-            "برای TUN و گروه‌های خودکار از Mihomo استفاده کنید. sing-box از گره‌های سازگار و گروه‌های دستی پشتیبانی می‌کند. حالت سرویس از Mihomo داخلی استفاده می‌کند."
-        }},
         {u"IPv6", {
             "允许内核在解析域名时使用 IPv6 地址。网络没有可用的 IPv6 路由时，可关闭后重新连接。此设置不会修改系统网卡。",
             "Allow the core to resolve IPv6 addresses. If your network lacks IPv6 connectivity, disable this and reconnect. Windows adapter settings stay unchanged.",

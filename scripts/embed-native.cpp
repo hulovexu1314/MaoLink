@@ -1,4 +1,4 @@
-// Build-time tool: embed-native.exe <stageDir> <outDir> [--lite]
+// Build-time tool: embed-native.exe <stageDir> <outDir>
 // Only the independent executables, routing databases and notices are packaged.
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0A00
@@ -99,14 +99,12 @@ void verify(const Bytes& packed, const Bytes& data) {
             "LZMS verification failed");
 }
 
-std::vector<std::string> inputs(const fs::path& stage, bool lite) {
+std::vector<std::string> inputs(const fs::path& stage) {
     checkPath(stage, true);
     checkPath(stage / "core", true);
     checkPath(stage / "licenses", true);
     std::vector<std::string> files{"MaoLinkService.exe", "core/mihomo-windows-amd64-compatible-v1.19.35.exe",
                                    "core/Country.mmdb", "core/geosite.dat"};
-    if (!lite)
-        files.emplace_back("core/sing-box.exe");
     const auto before = files.size();
     for (const auto& entry : fs::directory_iterator(stage / "licenses")) {
         checkPath(entry.path(), false);
@@ -122,8 +120,8 @@ std::vector<std::string> inputs(const fs::path& stage, bool lite) {
     return files;
 }
 
-void build(const fs::path& stage, const fs::path& out, bool lite) {
-    const auto files = inputs(stage, lite);
+void build(const fs::path& stage, const fs::path& out) {
+    const auto files = inputs(stage);
     fs::create_directories(out);
     checkPath(out, true);
     std::ostringstream header, rc;
@@ -156,12 +154,12 @@ void build(const fs::path& stage, const fs::path& out, bool lite) {
 } // namespace
 
 int wmain(int argc, wchar_t** argv) {
-    if ((argc != 3 && argc != 4) || (argc == 4 && std::wstring_view(argv[3]) != L"--lite")) {
-        std::cerr << "Usage: embed-native.exe <stageDir> <outDir> [--lite]\n";
+    if (argc != 3) {
+        std::cerr << "Usage: embed-native.exe <stageDir> <outDir>\n";
         return 2;
     }
     try {
-        build(fs::absolute(argv[1]), fs::absolute(argv[2]), argc == 4);
+        build(fs::absolute(argv[1]), fs::absolute(argv[2]));
         return 0;
     } catch (const std::exception& e) {
         std::cerr << "Cannot embed native resources: " << e.what() << '\n';

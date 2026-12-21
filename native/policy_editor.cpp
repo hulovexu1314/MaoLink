@@ -264,12 +264,9 @@ class Editor final : public QWidget {
             return;
         if (draft == saved || !save)
             return;
-        try {
-            auto validated = ml::normalizePolicy(draft);
-            save(std::move(validated));
-        } catch (const std::runtime_error& e) {
-            error(QString::fromUtf8(e.what()));
-        }
+        // The adjacent editor may have saved changes since this draft was opened.
+        // Validate the merged policy at the point of commit.
+        save(draft);
     }
     void remove(int index) {
         items().erase(items().begin() + index);
@@ -440,8 +437,8 @@ class Editor final : public QWidget {
         on->setObjectName("policyOn");
         toggle->setFixedWidth(126);
         header->addWidget(
-            landing ? titleBlock("Router", "SOCKS5 出口", "先经过所选节点，再经选定的落地代理访问目标。")
-                    : titleBlock("Waypoints", "匹配顺序", "规则模式下自上而下匹配，自定义规则优先于订阅规则。"),
+            landing ? titleBlock("Router", "落地代理 · SOCKS5 出口", "先经过所选节点，再经选定的落地代理访问目标。")
+                    : titleBlock("Waypoints", "自定义规则", "规则模式下自上而下匹配，自定义规则优先于订阅规则。"),
             1);
         header->addWidget(toggle);
         auto* actionsRow = row(nullptr, 6);

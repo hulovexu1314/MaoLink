@@ -68,18 +68,21 @@ public final class MaoVpn extends VpnService {
         app.worker.execute(() -> {
             if (cancelled.get() || running != null) return;
             if (intent == null && !always && !app.state.optBoolean("recover",true)) { requestStop(); return; }
-            tunnel = !app.state.optBoolean("allowDirectFallback",false) || always || app.state.optBoolean("vpn",true);
+            tunnel = always || ConnectionPolicy.vpn(app.state);
             startTunnel();
         });
         return START_STICKY;
+    }
+    boolean systemProtected() {
+        return Build.VERSION.SDK_INT>=29 && ConnectionPolicy.systemReady(Build.VERSION.SDK_INT,isAlwaysOn(),isLockdownEnabled());
     }
     private void startTunnel() {
         if (cancelled.get()) return;
         try {
             Profile profile = app.profile;
             if (!app.ready || profile == null) throw new IllegalArgumentException("请先导入可用订阅");
-            boolean strict = !app.state.optBoolean("allowDirectFallback",false);
-            if (strict && (Build.VERSION.SDK_INT < 29 || !isAlwaysOn() || !isLockdownEnabled()))
+            boolean strict = ConnectionPolicy.strict(app.state);
+            if (strict && !systemProtected())
                 throw new IllegalArgumentException("请在系统 VPN 设置开启 MaoLink 的始终开启 VPN 和阻止无 VPN 的连接（严格保护需要 Android 10 或更新版本）");
             if (tunnel && prepare(this) != null) throw new IllegalArgumentException("请在应用内允许 VPN 连接");
             running = new Core(this,profile,app.state,active(app.state),tunnel,false);

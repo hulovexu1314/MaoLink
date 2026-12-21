@@ -21,6 +21,9 @@ void filterAutomaticGroups(nlohmann::json& groups, const std::set<std::string>& 
 
 // Runtime-only global routing for a protected VPN session. Even a subscription
 // whose automatic group offers DIRECT must never select a direct outbound.
+inline bool directTarget(const std::string& target) {
+    return target == "DIRECT" || target == "COMPATIBLE" || target == "PASS" || target == "PASS-RULE";
+}
 void proxyOnly(nlohmann::json& config, const std::vector<std::string>& selectors,
                const std::string& active, const std::string& landing);
 } // namespace ml

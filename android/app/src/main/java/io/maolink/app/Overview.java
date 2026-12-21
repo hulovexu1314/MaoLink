@@ -22,8 +22,8 @@ final class Overview extends Ui {
     @Override void build() {
         page();
         Core core=app.core;
-        boolean strict=!state.optBoolean("allowDirectFallback",false);
-        boolean vpn=status==App.ON && core!=null ? core.vpn : strict || state.optBoolean("vpn",true);
+        boolean strict=ConnectionPolicy.strict(state);
+        boolean vpn=status==App.ON && core!=null ? core.vpn : ConnectionPolicy.vpn(state);
         boolean empty=profile==null;
         JSONObject account=empty?Subscriptions.accountWithoutProfile(state):null;
         String label=empty?"添加第一份订阅":new String[]{"尚未连接","正在连接…",vpn?"VPN 已连接":"本地代理已启用","正在断开…"}[status];
@@ -95,7 +95,7 @@ final class Overview extends Ui {
         }
         LinearLayout modes=card(body,11,14,12);
         String[] note={"按订阅与自定义规则分流","全部流量经过所选代理组","全部流量直接连接"};
-        int mode=index(MODES,strict?"global":state.optString("mode","rule"));
+        int mode=index(MODES,ConnectionPolicy.mode(state));
         section(modes,"Waypoints","路由模式",note[mode],
                 "规则模式按分流规则依次匹配。全局模式将请求交给当前代理组，直连模式不使用远端代理。");
         put(modes,segments(MODE_NAMES,mode,k->app.mode(MODES[k])),9);
@@ -103,7 +103,7 @@ final class Overview extends Ui {
         section(modes,"Cable","连接方式",vpn?"接管设备网络":"仅供手动配置代理的应用使用",
                 "VPN 通过系统授权接管设备流量。仅本地端口会开启 HTTP 与 SOCKS5 监听，需在其他应用中填写本机代理地址。切换前请断开。");
         put(modes,segments(new String[]{"VPN 模式","仅本地端口"},vpn?0:1,
-                k->{if (strict && k!=0) app.toast("严格防泄漏需要 VPN 模式");
+                k->{if (strict && k!=0) app.toast("严格保护需要 VPN。要仅使用本地端口，请先在「设置管理 → 网络」开启「允许直连回退」");
                     else off(()->app.edit(true,null,"vpn",k==0));}),9);
 
         LinearLayout stats=card(body,11,14,12);
@@ -155,7 +155,7 @@ final class Overview extends Ui {
         }
         long now=android.os.SystemClock.elapsedRealtime();
         if (probing || now<nextProbe || !profile.protocols.containsKey(name) ||
-                state.optString("mode").equals("direct")) return;
+                ConnectionPolicy.mode(state).equals("direct")) return;
         probing=true; nextProbe=now+30000;
         if (latency.getText().toString().equals("—")) latency.setText("测速中");
         app.probes.execute(()->{

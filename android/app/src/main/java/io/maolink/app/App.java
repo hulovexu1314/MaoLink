@@ -37,7 +37,7 @@ public final class App extends Application {
     volatile Observer observer;
     private long nextSmart, nextRefresh;
     private int failures;
-    volatile long statusRevision;
+    volatile long statusRevision,logRevision;
     private final AtomicBoolean redraw = new AtomicBoolean();
     @Override public void onCreate() {
         super.onCreate();
@@ -82,12 +82,13 @@ public final class App extends Application {
     }
     void tick() { ui(() -> { Observer o = observer; if (o != null) o.tick(); }); }
     synchronized void log(int level, String label) {
-        if (level < state.optInt("logLevel",1)) return;
+        if (level < state.optInt("logLevel",1) || level==0 && !state.optBoolean("developerOptions")) return;
         while (events.size() >= 250) events.removeLast();
         events.addFirst(obj("time",System.currentTimeMillis(),"level",level,"event",label));
+        ++logRevision;
     }
     synchronized List<JSONObject> events() { return new ArrayList<>(events); }
-    synchronized void clearEvents() { events.clear(); }
+    synchronized void clearEvents() { events.clear(); ++logRevision; }
     synchronized byte[] report() {
         return bytes(obj("app","MaoLink Android","version",VERSION,"engine","Mihomo "+ENGINE,
                 "connected",status==ON,"count",array(state,"subscriptions").length(),
@@ -116,8 +117,6 @@ public final class App extends Application {
         task(() -> {
             if (needsOff) offline();
             JSONObject next = set(copy(state),pairs);
-                if (!next.optBoolean("allowDirectFallback",false))
-                    set(next,"mode","global","vpn",true);
             if (next.has("policy")) set(next,"policy",Native.policy(next.getJSONObject("policy")));
             if (needsOff && profile != null) {
                 new Core(this,profile,next,active(next),false,true).validate();
@@ -130,14 +129,14 @@ public final class App extends Application {
     void mode(String mode) {
         task(() -> {
             if (status == STARTING || status == STOPPING) throw new IllegalArgumentException("请稍候");
-            if (!state.optBoolean("allowDirectFallback",false) && !mode.equals("global"))
+            if (ConnectionPolicy.strict(state) && !mode.equals("global"))
                 throw new IllegalArgumentException("严格防泄漏使用全局代理；允许直连回退后才可切换路由模式");
             JSONObject next = set(copy(state),"mode",mode);
             Core c = core;
             if (c != null) c.mode(mode);
             try { commit(next); }
             catch (Exception failed) {
-                if (c != null) c.mode(state.optString("mode","rule"));
+                if (c != null) c.mode(ConnectionPolicy.mode(state));
                 throw failed;
             }
             log(1,"路由模式已切换");
@@ -152,6 +151,8 @@ public final class App extends Application {
             if (!profile.groups.containsKey(group) || (!profile.groups.get(group).contains(choice) &&
                     !(choice.isEmpty() && profile.automatic.contains(group))))
                 throw new IllegalArgumentException("节点已失效，请重新选择");
+            if (ConnectionPolicy.strict(state) && ConnectionPolicy.directTarget(choice))
+                throw new IllegalArgumentException("严格保护禁止直连，请选择代理节点或代理组");
             if (profile.automatic.contains(group) && profile.excluded(sub).contains(choice))
                 throw new IllegalArgumentException("此节点已从自动组排除");
             String previous = profile.group(sub), prevChoice = profile.selected(sub);

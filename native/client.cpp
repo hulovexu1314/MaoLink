@@ -778,6 +778,34 @@ void Window::toggleRouting() {
     log(simple ? "已切换为单组，订阅分组与规则已暂停" : "正在重新加载订阅分组与规则");
     launch(false);
 }
+// WFP filters survive an unexpected process exit and even a stopped service.
+// An unavailable control pipe never proves that a previous block was removed.
+void Window::recordGuard(std::optional<bool> verified, bool requested) {
+    guardConfirmed = verified.value_or(false);
+    guardPending = verified.value_or(guardPending || requested);
+    if (network)
+        return;
+    try {
+        QSettings prefs(local::dataDir() + "/appearance.ini", QSettings::IniFormat);
+        if (guardPending)
+            prefs.setValue("networkGuardPending", true);
+        else
+            prefs.remove("networkGuardPending");
+    } catch (...) {
+        log("无法保存网络保护状态", Level::Warning);
+    }
+}
+void Window::reconcileGuard() {
+    if (network || running || busy)
+        return;
+    try {
+        QSettings prefs(local::dataDir() + "/appearance.ini", QSettings::IniFormat);
+        guardPending = guardPending || prefs.value("networkGuardPending", false).toBool();
+    } catch (...) {
+    }
+    recordGuard(ml::serviceMode::guardState());
+}
+
 void Window::launch(bool connectNow, Done after, bool confirmedTun, Json recovery) {
     if (busy || !ready() || connected())
         return;
@@ -786,13 +814,14 @@ void Window::launch(bool connectNow, Done after, bool confirmedTun, Json recover
         return;
     }
     const bool protectNetwork = connectNow && !runtime.allowDirectFallback && !network;
-    if (protectNetwork && !ml::serviceMode::enabled()) {
-        notify("严格防泄漏需要 Windows 内核服务。请在「设置 → 内核与网络」安装并选中服务模式");
-        navigate(Advanced);
+    if (guardPending && !protectNetwork) {
+        if (connectNow || after)
+            notify("网络保护仍可能生效，请在设置管理中核对服务并解除保护");
         return;
     }
-    if (connectNow && route == "tun" && chosenCore().singBox()) {
-        notify("TUN 需要 Mihomo，请在「内核与网络」切换内核");
+    if (protectNetwork && !ml::serviceMode::enabled()) {
+        notify("严格防泄漏需要 Windows 内核服务。请在「设置管理 → 网络」安装并选中服务模式");
+        navigate(Advanced);
         return;
     }
     if (connectNow && route == "tun" && !confirmedTun &&
@@ -810,16 +839,19 @@ void Window::launch(bool connectNow, Done after, bool confirmedTun, Json recover
                            : (autoOn || explicitChoice)        ? choice.toStdString()
                                                                : string{};
     const auto key = groupName.toStdString();
+    if (protectNetwork && explicitChoice && ml::directTarget(preferred)) {
+        notify("严格保护禁止直连，请先选择一个代理节点");
+        navigate(Nodes);
+        return;
+    }
+    // The broker installs the guard after local configuration and port validation.
+    // On a failed handshake, query only after releasing the exclusive session pipe.
+    auto failedGuard = std::make_shared<std::optional<bool>>();
     if (protectNetwork)
-        guardPending = true;
+        ml::serviceMode::resetGuardRequest();
     task(
-        [this, tun, system, preferred, key, connectNow, after, recovery, protectNetwork, build = chosenCore(), opts = runtime] {
+        [this, tun, system, preferred, key, connectNow, after, recovery, protectNetwork, failedGuard, build = chosenCore(), opts = runtime] {
             try {
-                if (protectNetwork) {
-                    engine.stop();
-                    ml::serviceMode::armGuard();
-                    guardConfirmed = true;
-                }
                 const bool newSession = !engine.running() || tun || protectNetwork;
                 bool rolledBack = false;
                 auto start = [&] {
@@ -919,7 +951,7 @@ void Window::launch(bool connectNow, Done after, bool confirmedTun, Json recover
                     choice = q(selectedName);
                     if (connectNow) {
                         if (protectNetwork) {
-                            mode = "global";
+                            recordGuard(true);
                             log("严格防泄漏已启用 · 非代理网络连接将被 Windows 拦截");
                         }
                         connectedAt = QDateTime::currentMSecsSinceEpoch();
@@ -947,11 +979,18 @@ void Window::launch(bool connectNow, Done after, bool confirmedTun, Json recover
                     }
                 }
                 engine.stop();
+                if (protectNetwork && ml::serviceMode::guardRequested())
+                    *failedGuard = ml::serviceMode::guardState();
                 throw;
             }
         },
-        [this](QString e) {
+        [this, failedGuard, protectNetwork](QString e) {
             running = false;
+            if (protectNetwork && ml::serviceMode::guardRequested()) {
+                recordGuard(*failedGuard, true);
+                if (guardPending)
+                    e += "。网络可能仍被保护，请在设置管理中重新连接或解除保护";
+            }
             connectedAt = 0;
             const bool incompatible = !simple && !data.routing.empty() && e.startsWith("订阅分流");
             routingError = incompatible ? e : QString{};
@@ -963,15 +1002,15 @@ void Window::launch(bool connectNow, Done after, bool confirmedTun, Json recover
                 notify(e);
         });
 }
-void Window::disconnectCore(Done after, bool releaseProtection) {
+void Window::disconnectCore(Done after, StopReason reason) {
     if (busy)
         return;
     clearSession();
     cancelMeasure();
-    const bool release = releaseProtection && !after && guardPending;
-    task([this, after, release, releaseProtection] {
+    const bool release = reason == StopReason::Disconnect && guardPending && !network;
+    task([this, after, release, reason] {
         bool restored = true;
-        if (!network && (releaseProtection || !guardPending)) {
+        if (!network && (reason != StopReason::Failure || !guardPending)) {
             try {
                 local::restoreProxy();
             } catch (...) {
@@ -991,6 +1030,7 @@ void Window::disconnectCore(Done after, bool releaseProtection) {
                 ml::serviceMode::releaseGuard();
                 guardReleased = true;
             } catch (...) {
+                guardReleased = ml::serviceMode::guardState() == false;
             }
         }
         return [this, after, restored, finalSample, release, guardReleased] {
@@ -1005,11 +1045,11 @@ void Window::disconnectCore(Done after, bool releaseProtection) {
             traffic.save();
             log("内核已停止");
             if (guardReleased) {
-                guardPending = false;
-                guardConfirmed = false;
+                recordGuard(false);
                 log("已主动解除网络保护");
             } else if (release) {
-                log("网络保护解除失败，请启动服务后在内核与网络中重试", Level::Error);
+                recordGuard(std::nullopt, true);
+                log("网络保护解除失败，请启动服务后在设置管理中重试", Level::Error);
                 notify("网络可能仍被保护规则阻断，请启动服务后重试解除");
             }
             if (!restored) {
@@ -1033,6 +1073,10 @@ void Window::disconnectCore(Done after, bool releaseProtection) {
 void Window::selectNode(QString node, bool automatic) {
     if (busy || !ready() || (automatic && node == selected()) || !displayed().contains(node))
         return;
+    if (!runtime.allowDirectFallback && ml::directTarget(node.toStdString())) {
+        notify("严格保护禁止直连，请选择代理节点或代理组");
+        return;
+    }
     if (!automatic)
         cancelMeasure();
     if (!running) {
@@ -1316,7 +1360,7 @@ void Window::nextProbe(std::shared_ptr<QStringList> queue, int id) {
     }));
 }
 void Window::probeOverview() {
-    if (!connected() || page != Home || mode == "direct" || !isVisible() || isMinimized() ||
+    if (!connected() || page != Home || effectiveMode() == "direct" || !isVisible() || isMinimized() ||
         lightweight || overviewProbing || !types.contains(liveNode))
         return;
     if (measuredNode == liveNode && measuredAt.isValid() && measuredAt.elapsed() < 30000)
@@ -1345,7 +1389,7 @@ void Window::tick() {
         return;
     if (!engine.running()) {
         log(guardPending ? "内核意外退出，网络保护保持启用" : "内核意外退出，正在恢复代理", Level::Error);
-        disconnectCore({}, !guardPending);
+        disconnectCore({}, StopReason::Failure);
         return;
     }
     sampling = true;

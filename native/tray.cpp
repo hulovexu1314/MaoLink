@@ -256,13 +256,14 @@ void Window::toggleLight() {
 void Window::refreshTray() {
     if (!tray)
         return;
+    const auto currentMode = effectiveMode();
     const auto status = connected() ? QString("%1  ·  %2")
                                           .arg(route == "tun"      ? "TUN"
                                                : route == "system" ? "系统代理"
                                                                    : "本地端口",
-                                               mode == "rule"     ? "规则"
-                                               : mode == "global" ? "全局"
-                                                                  : "直连")
+                                               currentMode == "rule"     ? "规则"
+                                               : currentMode == "global" ? "全局"
+                                                                         : "直连")
                         : running ? QString("本地内核就绪")
                                   : QString("未连接");
     auto text = "MaoLink" + QString(lightweight ? "  ·  轻量模式" : "") + "\n" + status;
@@ -278,10 +279,6 @@ void Window::trayRoute(QString target) {
         disconnectCore();
         return;
     }
-    if (target == "tun" && chosenCore().singBox()) {
-        notify("TUN 需要 Mihomo，已保留当前连接方式");
-        return;
-    }
     auto start = [this, target] {
         if (target == "tun" &&
             !confirm(this, "TUN 模式",
@@ -294,7 +291,7 @@ void Window::trayRoute(QString target) {
             launch(true, {}, true);
         };
         if (connected())
-            disconnectCore(apply);
+            disconnectCore(apply, StopReason::Restart);
         else
             apply();
     };
@@ -310,7 +307,7 @@ void Window::restartCore() {
     if (online && !confirm(this, "重启内核", "当前连接将中断，重启后会按原方式重新连接。"))
         return;
     if (running)
-        disconnectCore([this, online] { launch(online, {}, online); });
+        disconnectCore([this, online] { launch(online, {}, online); }, StopReason::Restart);
     else
         launch(false);
 }
@@ -318,8 +315,7 @@ void Window::setupTray(QMenu* menu) {
     idleLight.setInterval(30000);
     idleLight.setSingleShot(true);
     connect(&idleLight, &QTimer::timeout, this, [this] {
-        if (isVisible() || !autoLight || lightweight || ending || page <= Reset ||
-            (policyPanel && policyPanel->property("unsaved").toBool()))
+        if (isVisible() || !autoLight || lightweight || ending || page <= Reset || hasEdits())
             return;
         if (busy) {
             idleLight.start();
@@ -382,6 +378,9 @@ void Window::setupTray(QMenu* menu) {
                                                     {"trayTraffic", "ChartNoAxesCombined"},
                                                     {"trayConnections", "Activity"},
                                                     {"trayLogs", "ScrollText"},
+                                                    {"traySettings", "Settings"},
+                                                    {"trayAdvanced", "ShieldCheck"},
+                                                    {"trayNetwork", "Globe2"},
                                                     {"trayAppDir", "FolderOpen"},
                                                     {"trayDataDir", "Database"},
                                                     {"trayRestartCore", "Cpu"},
@@ -406,7 +405,10 @@ void Window::setupTray(QMenu* menu) {
     auto modeGroup = new QActionGroup(modeBox);
     for (auto [text, value] :
          QList<QPair<QString, QString>>{{"规则", "rule"}, {"全局", "global"}, {"直连", "direct"}}) {
-        auto action = add(modeBox, text, "trayMode-" + value, [this, value] { selectMode(value); });
+        auto action = add(modeBox, text, "trayMode-" + value, [this, value] {
+            if (runtime.allowDirectFallback)
+                selectMode(value);
+        });
         action->setCheckable(true);
         action->setData(value);
         modeGroup->addAction(action);
@@ -446,8 +448,8 @@ void Window::setupTray(QMenu* menu) {
         for (auto* sub : nodes->findChildren<QMenu*>(QString(), Qt::FindDirectChildrenOnly))
             sub->deleteLater();
     });
-    auto profile = traySubmenu(menu, "订阅", "Cloud");
-    add(profile, "订阅管理", "trayProfile", [go] { go(Profile); });
+    auto profile = traySubmenu(menu, "订阅管理", "Cloud");
+    add(profile, "配置与订阅", "trayProfile", [go] { go(Profile); });
     auto update = add(profile, "更新当前配置", "trayUpdate", [this] {
         if (busy || connected() || !discardEdits())
             return;
@@ -456,8 +458,6 @@ void Window::setupTray(QMenu* menu) {
         else if (activeSubscription >= 0)
             updateSubscription(activeSubscription);
     });
-    add(profile, "自定义规则", "trayRules", [go] { go(CustomRules); });
-    add(profile, "落地代理", "trayLanding", [go] { go(Landing); });
     menu->addSeparator();
     auto routes = new QActionGroup(menu);
     routes->setExclusionPolicy(QActionGroup::ExclusionPolicy::ExclusiveOptional);
@@ -487,7 +487,7 @@ void Window::setupTray(QMenu* menu) {
     auto shell = traySubmenu(menu, "终端代理", "Laptop");
     auto shellToggle = add(shell, "开启终端代理", "trayTerminalToggle", [this] {
         // Reuse the page control without rebuilding the pending port edit.
-        if (page == ProxyConfig) {
+        if (page == Settings && content) {
             if (auto* toggle = content->findChild<QPushButton*>("terminalToggle")) {
                 toggle->setChecked(!terminalEnabled);
                 return;
@@ -495,6 +495,8 @@ void Window::setupTray(QMenu* menu) {
         }
         terminalEnabled = !terminalEnabled;
         save();
+        if (!lightweight && (page == Home || page == Settings))
+            render(page);
     });
     shellToggle->setCheckable(true);
     auto copy = add(shell, "复制命令", "trayCopy", [this] {
@@ -503,17 +505,20 @@ void Window::setupTray(QMenu* menu) {
     });
     auto start = add(shell, "打开终端", "trayOpenTerminal", [this] { launchTerminal(terminalShell); });
     auto trafficPage = add(menu, "本机流量统计", "trayTraffic", [go] { go(Traffic); });
-    auto livePage = add(menu, "实时连接", "trayConnections", [go] { go(Connections); });
-    auto tools = traySubmenu(menu, "设置", "Settings");
+    auto logAction = add(menu, "运行日志", "trayLogs", [go] { go(Logs); });
+    auto tools = traySubmenu(menu, "设置管理", "Settings");
     add(tools, "打开设置", "traySettings", [go] { go(Settings); });
-    add(tools, "内核与网络", "trayAdvanced", [go] { go(Advanced); });
+    add(tools, "实时连接", "trayConnections", [go] { go(Connections); });
+    add(tools, "服务模式", "trayAdvanced", [go] { go(Advanced); });
+    add(tools, "自定义规则", "trayRules", [go] { go(CustomRules); });
+    add(tools, "落地代理", "trayLanding", [go] { go(Landing); });
     add(tools, "网站测试与 IP", "trayNetwork", [go] { go(NetworkTools); });
-    add(tools, "运行日志", "trayLogs", [go] { go(Logs); });
-    tools->addSeparator();
-    add(tools, "打开程序目录", "trayAppDir",
-        [] { QDesktopServices::openUrl(QUrl::fromLocalFile(QCoreApplication::applicationDirPath())); });
-    add(tools, "打开数据目录", "trayDataDir",
-        [] { QDesktopServices::openUrl(QUrl::fromLocalFile(local::dataDir())); });
+    auto maintenance = tools->addSeparator();
+    auto appDir = add(tools, "打开程序目录", "trayAppDir", [] {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(QCoreApplication::applicationDirPath()));
+    });
+    auto dataDir = add(tools, "打开数据目录", "trayDataDir",
+                       [] { QDesktopServices::openUrl(QUrl::fromLocalFile(local::dataDir())); });
     auto restart = add(tools, "重启内核", "trayRestartCore", [this] { restartCore(); });
     auto reopen = add(tools, "重启客户端", "trayRestartApp", [this] {
         if (!busy && confirm(this, "重启客户端", "退出后重新打开 MaoLink，当前代理连接将断开。继续吗？")) {
@@ -523,6 +528,11 @@ void Window::setupTray(QMenu* menu) {
                 relaunch = false;
         }
     });
+    auto refreshMaintenance = [this, maintenance, appDir, dataDir, restart, reopen] {
+        for (auto action : {maintenance, appDir, dataDir, restart, reopen})
+            action->setVisible(developerOptions);
+    };
+    refreshMaintenance();
     menu->addSeparator();
     add(menu, "退出 MaoLink", "trayQuit", [this] { leave(); });
     auto updateHeader = [this, menu, dashboard, line, nodes] {
@@ -545,8 +555,8 @@ void Window::setupTray(QMenu* menu) {
         if (compact == menu->actions().contains(light)) {
             auto* from = compact ? menu : tools;
             auto* to = compact ? tools : menu;
-            auto* before = compact ? tools->actions().first() : tools->menuAction();
-            for (auto* action : {light, shell->menuAction(), trafficPage, livePage}) {
+            auto* before = compact ? tools->actions().first() : logAction;
+            for (auto* action : {light, shell->menuAction(), trafficPage}) {
                 from->removeAction(action);
                 to->insertAction(before, action);
             }
@@ -557,22 +567,22 @@ void Window::setupTray(QMenu* menu) {
                 a->setText(ui::caption(source));
         }
         updateHeader();
-        modeBox->menuAction()->setProperty("detail", ui::caption(mode == "rule"     ? "规则"
-                                                                 : mode == "global" ? "全局"
-                                                                                    : "直连"));
+        const auto currentMode = effectiveMode();
+        modeBox->menuAction()->setProperty("detail", ui::caption(currentMode == "rule"     ? "规则"
+                                                                 : currentMode == "global" ? "全局"
+                                                                                           : "直连"));
         shell->menuAction()->setProperty(
             "detail", terminalEnabled ? QStringList{"PowerShell", "CMD", "Bash"}.value(terminalShell)
                                       : ui::caption("已关闭"));
         modeBox->setEnabled(ready() && !busy);
         nodes->setEnabled(!busy);
         profile->setEnabled(!busy);
+        modeGroup->setEnabled(runtime.allowDirectFallback);
         for (auto a : modeGroup->actions())
-            a->setChecked(a->data().toString() == mode);
+            a->setChecked(a->data().toString() == currentMode);
         routes->setEnabled(ready() && !busy);
-        for (auto a : routes->actions()) {
-            a->setEnabled(ready() && !busy && (a->data().toString() != "tun" || !chosenCore().singBox()));
+        for (auto a : routes->actions())
             a->setChecked(connected() && a->data().toString() == route);
-        }
         close->setEnabled(running && !busy);
         light->setEnabled(!busy);
         light->setChecked(lightweight);
@@ -584,6 +594,7 @@ void Window::setupTray(QMenu* menu) {
         copy->setText(ui::caption(terminalEnabled ? "复制命令" : "复制清除命令"));
         start->setVisible(terminalEnabled);
         start->setEnabled(ready());
+        refreshMaintenance();
         restart->setEnabled(!busy && ready());
         reopen->setEnabled(!busy);
         refreshTray();

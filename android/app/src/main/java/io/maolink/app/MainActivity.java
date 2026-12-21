@@ -18,23 +18,27 @@ import static io.maolink.app.Util.*;
 import static io.maolink.app.Palette.*;
 
 public final class MainActivity extends Activity implements App.Observer {
-    static final int HOME=0, NODES=1, CONNECTIONS=2, SUBS=3, SETTINGS=4;
-    private static final String[] HEADERS = {"连接概览","节点选择","实时连接","订阅","设置"};
-    private static final String[] NAV = {"概览","节点","连接","订阅","设置"};
-    private static final String[] SYMBOLS = {"LayoutDashboard","Network","Activity","Cloud","Settings"};
+    static final int HOME=0, NODES=1, SUBS=2, LOGS=3, SETTINGS=4;
+    private static final String[] HEADERS = {"连接概览","节点选择","订阅管理","运行日志","设置管理"};
+    private static final String[] NAV = {"概览","节点","订阅管理","运行日志","设置管理"};
+    private static final String[] SYMBOLS = {"LayoutDashboard","Network","Cloud","ScrollText","Settings"};
     private static final int ASK_VPN=51, ASK_NOTIFICATIONS=52, OPEN=53, SAVE=54;
     private static final String[][] LABELS = {
         {"概览","Home","概覽","홈","ホーム","Trang chủ","خانه"},
         {"节点","Nodes","節點","노드","ノード","Máy chủ","گره‌ها"},
-        {"连接","Live","連線","연결","接続","Kết nối","اتصال‌ها"},
-        {"订阅","Profiles","訂閱","구독","購読","Cấu hình","اشتراک"},
-        {"设置","Settings","設定","설정","設定","Cài đặt","تنظیمات"},
+        {"订阅管理","Profiles","訂閱管理","구독 관리","購読管理","Cấu hình","اشتراک‌ها"},
+        {"运行日志","Logs","執行記錄","로그","ログ","Nhật ký","گزارش‌ها"},
+        {"设置管理","Settings","設定管理","설정 관리","設定管理","Cài đặt","تنظیمات"},
         {"外观","Look","外觀","테마","外観","Giao diện","ظاهر"},
         {"启动","Startup","啟動","시작","起動","Khởi động","شروع"},
         {"预测性返回手势动画","Predictive back animation","預測性返回手勢動畫","예측 뒤로 가기 애니메이션","予測型「戻る」アニメーション","Hiệu ứng xem trước khi quay lại","پویانمایی بازگشت پیش‌بینانه"},
         {"从屏幕边缘滑动，预览上一页","Swipe from either edge to preview the previous page","從螢幕邊緣滑動，預覽上一頁","화면 가장자리에서 밀어 이전 화면 미리보기","画面の端からスワイプして前の画面をプレビュー","Vuốt từ cạnh màn hình để xem trước trang trước","برای پیش‌نمایش صفحهٔ قبل از لبهٔ صفحه بکشید"},
+        {"网络","Network","網路","네트워크","ネットワーク","Mạng","شبکه"},
+        {"分流","Routing","分流","라우팅","ルート","Định tuyến","مسیریابی"},
+        {"常规","General","一般","일반","一般","Chung","عمومی"},
         {"代理","Proxy","代理","프록시","プロキシ","Proxy","پراکسی"},
-        {"诊断","Tools","診斷","진단","診断","Công cụ","ابزار"},
+        {"工具","Tools","工具","도구","ツール","Công cụ","ابزار"},
+        {"开发者选项","Developer options","開發人員選項","개발자 옵션","開発者向けオプション","Tùy chọn nhà phát triển","گزینه‌های توسعه‌دهنده"},
         {"应用","App","應用","앱","アプリ","Ứng dụng","برنامه"},
         {"跟随系统","System","跟隨系統","시스템","システム","Hệ thống","سیستم"},
         {"定时","Timed","排程","시간","時間","Hẹn giờ","زمانی"},
@@ -42,7 +46,7 @@ public final class MainActivity extends Activity implements App.Observer {
         {"已连接","Online","已連線","연결됨","接続中","Trực tuyến","متصل"}
     };
     final Map<String,Integer> iconCache = new HashMap<>();
-    final int[] offsets = new int[5];
+    final int[] offsets = new int[NAV.length];
     App app;
     Palette palette;
     Flags flags;
@@ -67,7 +71,18 @@ public final class MainActivity extends Activity implements App.Observer {
             replacementId=saved.getString("replacementId","");
             pickedFile=saved.getParcelable("pickedFile");
             settingsGroup=saved.getInt("group");
-            int[] y=saved.getIntArray("offsets"); if (y!=null && y.length==5) System.arraycopy(y,0,offsets,0,5);
+            int[] y=saved.getIntArray("offsets");
+            if (saved.containsKey("mainPage")) {
+                tab=Arrays.asList(HEADERS).indexOf(saved.getString("mainPage"));
+                if (y!=null && y.length==offsets.length) System.arraycopy(y,0,offsets,0,offsets.length);
+            } else {
+                // Restore the old live connection tab as a settings detail.
+                if (tab==2) { tab=SETTINGS; detail="实时连接"; }
+                else if (tab==3) tab=SUBS;
+                else if (detail.equals("运行日志")) { tab=LOGS; detail=""; }
+                settingsGroup=0;
+            }
+            if (tab==SETTINGS && !detail.equals("实时连接") && !Diagnostics.handles(detail)) detail="";
         }
         try { dictionary = json(asset(this,"translations.json")); } catch (Exception ignored) {}
         flags = new Flags(this);
@@ -84,6 +99,11 @@ public final class MainActivity extends Activity implements App.Observer {
                 screen.status!=app.status || screen.revision!=app.statusRevision) changed();
         else { screen.tick(); }
         deliverFile();
+    }
+    @Override protected void onResume() {
+        super.onResume();
+        // System VPN settings may have changed without restarting the tunnel.
+        if (screen instanceof Options) ((Options)screen).refreshVpnStatus();
     }
     @Override protected void onStop() {
         started=false;
@@ -105,7 +125,8 @@ public final class MainActivity extends Activity implements App.Observer {
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         remember();
-        out.putInt("tab",tab); out.putString("detail",detail); out.putString("expanded",expanded);
+        if (tab>=0 && tab<HEADERS.length) out.putString("mainPage",HEADERS[tab]);
+        out.putString("detail",detail); out.putString("expanded",expanded);
         out.putInt("group",settingsGroup); out.putIntArray("offsets",offsets);
         out.putString("replacementId",replacementId); out.putParcelable("pickedFile",pickedFile);
     }
@@ -184,7 +205,7 @@ public final class MainActivity extends Activity implements App.Observer {
             notice.setText(app.loadError.isEmpty() ? "MaoLink" : app.loadError);
             setContentView(notice); return;
         }
-        if (tab<0 || tab>=5) {
+        if (tab<0 || tab>=NAV.length) {
             tab=app.profile==null?SUBS:HOME;
             if (tab==SUBS && !app.state.has("active")) {
                 JSONObject saved=Subscriptions.accountWithoutProfile(app.state);
@@ -196,8 +217,8 @@ public final class MainActivity extends Activity implements App.Observer {
             if (app.profile!=null && app.state.optBoolean("autoConnect") && app.status==App.OFF)
                 app.ui(this::connect);
         }
-        int y=screen==null?offsets[tab]:screen.offset();
-        draw(y);
+        int y=detail.isEmpty()?offsets[tab]:0;
+        draw(screen==null?y:screen.offset());
     }
     @Override public void tick() {
         if (screen==null || !started) return;
@@ -206,16 +227,15 @@ public final class MainActivity extends Activity implements App.Observer {
     }
     Ui create(int target,String page) {
         if (!page.isEmpty()) {
-            if (page.equals("网站测试与 IP") || page.equals("运行日志") || page.equals("本机流量统计"))
-                return new Diagnostics(this);
+            if (page.equals("实时连接")) return new Connections(this);
+            if (Diagnostics.handles(page)) return new Diagnostics(this,page);
             if (page.equals("我的设备") || page.equals("服务中心")) return new Services(this);
-            return new Options(this,page);
         }
         switch (target) {
             case NODES: return new Nodes(this);
-            case CONNECTIONS: return new Connections(this);
             case SUBS: return new Sources(this);
-            case SETTINGS: return new Options(this,page);
+            case LOGS: return new Diagnostics(this,"运行日志");
+            case SETTINGS: return new Options(this);
             default: return new Overview(this);
         }
     }
@@ -314,7 +334,7 @@ public final class MainActivity extends Activity implements App.Observer {
             return;
         }
         try {
-            if (!app.state.optBoolean("allowDirectFallback",false) || app.state.optBoolean("vpn",true)) {
+            if (ConnectionPolicy.vpn(app.state)) {
                 Intent prompt=VpnService.prepare(this);
                 if (prompt!=null) { startActivityForResult(prompt,ASK_VPN); return; }
             }

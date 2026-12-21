@@ -38,103 +38,70 @@ Json runtimeChanges(const Json& p) {
 }
 } // namespace
 
+bool Window::hasEdits() const {
+    return networkDraft || portDraft || (rulePanel && rulePanel->property("unsaved").toBool()) ||
+           (landingPanel && landingPanel->property("unsaved").toBool());
+}
 bool Window::discardEdits() {
-    return !policyPanel || !policyPanel->property("unsaved").toBool() ||
-           confirm(this, "尚未保存", "放弃当前页面的修改并离开？");
+    return !hasEdits() || confirm(this, "尚未保存", "放弃当前页面的修改并离开？");
 }
 void Window::navigate(Page next) {
-    if (!busy && !ending && next != page && discardEdits())
+    if (busy || ending)
+        return;
+    QString anchor;
+    switch (next) {
+    case NetworkTools: anchor = "networkTools"; break;
+    case Advanced: anchor = "settingsNetwork"; break;
+    case CustomRules: anchor = "ruleEditor"; break;
+    case Landing: anchor = "landingEditor"; break;
+    case Traffic: anchor = "trafficPanel"; break;
+    default: break;
+    }
+    if (!anchor.isEmpty())
+        next = Settings;
+    if (next == page && !anchor.isEmpty()) {
+        auto* scroll = content->findChild<QScrollArea*>("settingsScroll");
+        if (auto* target = content->findChild<QWidget*>(anchor); scroll && target)
+            scroll->verticalScrollBar()->setValue(target->y() - 6);
+    } else if (next != page && discardEdits()) {
+        settingsAnchor = anchor;
         render(next);
+    }
 }
 QString Window::settingsTitle(Page key) {
     switch (key) {
-    case NetworkTools:
-        return "网站测试与 IP";
-    case Advanced:
-        return "内核与网络";
-    case ProxyConfig:
-        return "代理配置";
-    case CustomRules:
-        return "自定义规则";
-    case Landing:
-        return "落地代理";
-    case Traffic:
-        return "本机流量统计";
+    case Connections:
+        return "实时连接";
     case Service:
         return "服务中心";
     case Devices:
         return "我的设备";
-    case Logs:
-        return "运行日志";
-    case About:
-        return "关于 MaoLink";
     default:
         return {};
     }
 }
-void Window::settingsDetail(QVBoxLayout* body) {
-    if (page == NetworkTools) {
-        body->addWidget(ui::networkTools(port, running, bool(network)), 1);
-        return;
-    }
-    if (page == Advanced) {
-        advanced(body);
-        return;
-    }
-    if (page == Traffic) {
-        body->addWidget(traffic.page(), 1);
-        return;
-    }
-    if (page == ProxyConfig) {
-        proxySettings(body);
-        return;
-    }
-    if (page == Landing || page == CustomRules) {
-        if (!routingError.isEmpty())
-            body->addWidget(label(routingError, "warning", true));
-        if (page == CustomRules && mode != "rule")
-            body->addWidget(
-                label("当前路由模式不会匹配自定义规则。可在连接概览切换到「规则」模式。", "warning", true));
-        if (page == Landing)
-            body->addWidget(
-                label("开启后，主代理组和全局代理经所选节点转到 SOCKS5 出口。订阅中的直连、拒绝和其他组保持原样。",
-                      "tip", true));
-        else if (policy.at("landingEnabled") == true)
-            body->addWidget(label("「代理」走所选入口节点，「落地代理」再经已选的 SOCKS5 出口。", "tip", true));
-        if (!policyPanel) {
-            auto apply = [this](Json v) { savePolicy(std::move(v)); };
-            policyPanel = page == CustomRules ? ruleEditor(policy, apply)
-                                              : landingEditor(
-                                                    policy, apply, [this] { testLanding(); },
-                                                    running && policy.at("landingEnabled") == true);
-        }
-        body->addWidget(policyPanel, 1);
-        return;
-    }
-    if (page == About) {
-        auto author = surface("card");
-        author->setObjectName("authorInfo");
-        auto line = row(author, 10, 14, 14);
-        line->addWidget(dataTitleBlock("CircleUserRound", "DSQH(淡水千痕)", ui::caption("作者")), 1);
-        const QUrl bilibili(QStringLiteral("https://space.bilibili.com/247027649"));
-        auto visit = button(
-            "bilibili 主页",
-            [this, bilibili] {
-                if (!QDesktopServices::openUrl(bilibili))
-                    notify(ui::caption("无法打开 bilibili 主页，请检查默认浏览器设置。"));
-            },
-            "primary", "ExternalLink", "authorBilibili");
-        visit->setToolTip(bilibili.toString());
-        visit->setAccessibleDescription(bilibili.toString());
-        line->addWidget(visit);
-        body->addWidget(author);
-        body->addWidget(settingsItem("开源许可", "查看随客户端提供的第三方许可", "BookOpen", "licenses", [this] {
-            auto path = ml::package::root() + "/licenses";
-            if (!QDir(path).exists() || !QDesktopServices::openUrl(QUrl::fromLocalFile(path)))
-                notify("请在完整发行包的 licenses 目录查看开源许可");
-        }));
-        return;
-    }
+void Window::aboutOptions(QVBoxLayout* body) {
+    auto author = surface("card");
+    author->setObjectName("authorInfo");
+    auto line = row(author, 10, 14, 14);
+    line->addWidget(dataTitleBlock("CircleUserRound", "DSQH(淡水千痕)", ui::caption("作者")), 1);
+    const QUrl bilibili(QStringLiteral("https://space.bilibili.com/247027649"));
+    auto visit = button(
+        "bilibili 主页",
+        [this, bilibili] {
+            if (!QDesktopServices::openUrl(bilibili))
+                notify(ui::caption("无法打开 bilibili 主页，请检查默认浏览器设置。"));
+        },
+        "primary", "ExternalLink", "authorBilibili");
+    visit->setToolTip(bilibili.toString());
+    visit->setAccessibleDescription(bilibili.toString());
+    line->addWidget(visit);
+    body->addWidget(author);
+    body->addWidget(settingsItem("开源许可", "查看随客户端提供的第三方许可", "BookOpen", "licenses", [this] {
+        auto path = ml::package::root() + "/licenses";
+        if (!QDir(path).exists() || !QDesktopServices::openUrl(QUrl::fromLocalFile(path)))
+            notify("请在完整发行包的 licenses 目录查看开源许可");
+    }));
 }
 
 void Window::settings(QVBoxLayout* body, QVBoxLayout* header, QScrollArea* scroll) {
@@ -151,51 +118,67 @@ void Window::settings(QVBoxLayout* body, QVBoxLayout* header, QScrollArea* scrol
         headings.append(heading);
         body->addWidget(heading);
     };
-    section("外观与语言");
+    section("网络");
+    headings.last()->setObjectName("settingsNetwork");
+    body->addWidget(settingsItem("实时连接", "查看当前连接、节点、规则和流量", "Activity", "settings-connections",
+                                 [this] { navigate(Connections); }));
+    advanced(body);
+
+    section("代理");
+    proxySettings(body);
+    if (!routingError.isEmpty())
+        body->addWidget(label(routingError, "warning", true));
+    if (!landingPanel)
+        landingPanel = landingEditor(policy, [this](Json v) { savePolicy(std::move(v), true); },
+                                     [this] { testLanding(); }, running && policy.at("landingEnabled") == true);
+    body->addWidget(landingPanel);
+
+    section("分流");
+    if (effectiveMode() != "rule")
+        body->addWidget(label(runtime.allowDirectFallback
+                                  ? "保存自定义规则后，切换到规则模式即可生效。"
+                                  : "严格保护固定使用全局代理。允许直连回退并选择规则模式后，分流规则才会生效。",
+                              "tip", true));
+    if (!rulePanel)
+        rulePanel = ruleEditor(policy, [this](Json v) { savePolicy(std::move(v), false); });
+    body->addWidget(rulePanel);
+
+    section("常规");
     appearanceOptions(body);
-    section("启动与关闭");
     behaviorOptions(body);
 
-    auto tiles = [body] {
-        auto grid = new QGridLayout;
-        grid->setSpacing(10);
-        grid->setColumnStretch(0, 1);
-        grid->setColumnStretch(1, 1);
-        body->addLayout(grid);
-        return grid;
-    };
-    section("代理与分流");
-    auto grid = tiles();
-    auto tile = [&](Page destination, QString hint, QString glyph, QString id, int span = 1) {
-        const auto pos = grid->count();
-        grid->addWidget(settingsItem(settingsTitle(destination), hint, glyph, "settings-" + id,
-                                     [this, destination] { navigate(destination); }),
-                        pos / 2, pos % 2, 1, span);
-    };
-    tile(ProxyConfig, "本地端口、终端代理与测速", "Router", "proxy");
-    tile(Advanced, "内核、运行模式、DNS 与 IPv6", "Cpu", "advanced");
-    auto& list = policy.at("landings");
-    auto landing = policy.at("landingEnabled") == true;
-    tile(Landing,
-         landing ? QString("已开启  ·  第 %1 个出口").arg(policy.at("landingIndex").get<int>() + 1)
-                 : QString("未开启  ·  已保存 %1 个").arg(list.size()),
-         "Waypoints", "landing");
-    int active = 0;
-    for (auto& rule : policy.at("rules"))
-        if (rule.at("enabled") == true)
-            ++active;
-    tile(CustomRules,
-         policy.at("rulesEnabled") == true ? QString("已开启  ·  启用 %1 条").arg(active)
-                                           : QString("未开启  ·  已保存 %1 条").arg(policy.at("rules").size()),
-         "ListFilter", "rules");
-    section("流量与诊断");
-    grid = tiles();
-    tile(Traffic, "今天、近 7 天和近 30 天", "ChartNoAxesCombined", "traffic");
-    tile(NetworkTools, "站点连通性与公网 IP 查询", "Globe2", "network");
-    tile(Logs, "分级查看与导出诊断日志", "ScrollText", "logs", 2);
+    section("工具");
+    body->addWidget(label("本机流量统计", "strong"));
+    body->addWidget(traffic.page());
+    body->addWidget(label("网站测试与 IP", "strong"));
+    body->addWidget(ui::networkTools(port, running, bool(network)));
+
     section("应用");
-    grid = tiles();
-    tile(About, "版本与开源许可", "CircleHelp", "about", 2);
+    auto dev = surface("card");
+    auto line = row(dev, 10, 14, 12);
+    line->addWidget(titleBlock("Cpu", "开发者选项", "显示内核维护、日志级别和诊断导出"), 1);
+    line->addWidget(optionSwitch("开发者选项", "developerOptions", developerOptions, [this](bool on) {
+        if (!network) {
+            QSettings prefs(local::dataDir() + "/appearance.ini", QSettings::IniFormat);
+            prefs.setValue("developerOptions", on);
+            prefs.sync();
+            if (prefs.status() != QSettings::NoError) {
+                render(Settings);
+                notify("开发者选项保存失败");
+                return;
+            }
+        }
+        developerOptions = on;
+        render(Settings);
+    }));
+    body->addWidget(dev);
+    if (developerOptions) {
+        auto maintenance = surface("card");
+        body->addWidget(maintenance);
+        coreControls(column(maintenance, 10, 14, 12));
+    }
+    body->addWidget(label("MaoLink " + QCoreApplication::applicationVersion() + "  ·  " + coreName(), "strong"));
+    aboutOptions(body);
     applicationOptions(body);
 
     auto* bar = scroll->verticalScrollBar();
@@ -237,9 +220,17 @@ void Window::settings(QVBoxLayout* body, QVBoxLayout* header, QScrollArea* scrol
     });
     // Restore after Qt has calculated the scroll range, also on a settings
     // refresh caused by changing startup, glass or lightweight mode.
-    QTimer::singleShot(0, tabs, [this, bar, scroll, offset, selected, buttons] {
+    const QString anchor = settingsAnchor;
+    settingsAnchor.clear();
+    QTimer::singleShot(0, tabs, [this, bar, scroll, offset, selected, buttons, anchor] {
         if (page != Settings || !content->isAncestorOf(scroll))
             return;
+        if (!anchor.isEmpty()) {
+            if (auto* target = content->findChild<QWidget*>(anchor)) {
+                bar->setValue(target->y() - 6);
+                return;
+            }
+        }
         bar->setValue(offset);
         settingsOffset = bar->value();
         settingsSection = selected;
@@ -285,12 +276,17 @@ void Window::testLanding() {
     });
 }
 
-void Window::savePolicy(Json value) {
+void Window::savePolicy(Json value, bool landing) {
     if (busy)
         return;
     Json next;
     try {
-        next = ml::normalizePolicy(value);
+        auto merged = policy;
+        const auto fields = landing ? std::vector{"landingEnabled", "landingIndex", "landings"}
+                                  : std::vector{"rulesEnabled", "rules"};
+        for (const auto* key : fields)
+            merged[key] = value.at(key);
+        next = ml::normalizePolicy(merged);
     } catch (const std::runtime_error& e) {
         notify(QString::fromUtf8(e.what()));
         return;
@@ -300,7 +296,7 @@ void Window::savePolicy(Json value) {
     const bool reconnect = restart && connected();
     if (reconnect && !confirm(this, "重新连接", "使新设置生效需要短暂断开，再按当前方式重新连接。继续应用？"))
         return;
-    auto commit = [this, next, restart, reconnect] {
+    auto commit = [this, next, restart, reconnect, landing] {
         if (!network) {
             try {
                 auto j = profileState();
@@ -312,10 +308,10 @@ void Window::savePolicy(Json value) {
             }
         }
         policy = next;
-        if (policyPanel)
-            policyPanel->setProperty("unsaved", false);
+        if (auto panel = landing ? landingPanel : rulePanel)
+            panel->setProperty("unsaved", false);
         auto show = [this] {
-            notify(mode == "rule" ? "已保存，规则与出口已更新" : "设置已保存，自定义规则仅在规则模式生效");
+            notify(effectiveMode() == "rule" ? "已保存，规则与出口已更新" : "设置已保存，自定义规则仅在规则模式生效");
         };
         if (restart) {
             disconnectCore([this, reconnect, show] {
@@ -327,7 +323,7 @@ void Window::savePolicy(Json value) {
                             measure(true);
                     },
                     reconnect);
-            });
+            }, StopReason::Restart);
         } else {
             render(page);
             notify(running ? "设置已保存" : "设置已保存，启动内核时生效");
@@ -343,7 +339,7 @@ void Window::savePolicy(Json value) {
             engine.start(data.files.yaml, port, mode.toStdString(), reconnect && route == "tun",
                          simple ? Json::object() : data.routing, groupName.toStdString(), true,
                          simple ? std::set<std::string>{} : excludedNames(terms), unifiedDelay, data.nodeDns, next,
-                         data.mainGroup, true, opts);
+                         data.mainGroup, true, opts, reconnect && !opts.allowDirectFallback && !network);
             return commit;
         },
         [this](QString e) { notify("未应用，已保留原有设置。" + e); });

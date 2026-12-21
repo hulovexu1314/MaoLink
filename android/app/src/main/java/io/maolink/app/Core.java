@@ -101,11 +101,11 @@ final class Core implements AutoCloseable {
         port = probes ? 0 : state.optInt("port",10090);
         controller = unusedPort(port);
         home = directory(app);
-        executable = new File(app.getApplicationInfo().nativeLibraryDir,"libmihomo.so").getAbsolutePath();
+        executable = CoreBackend.executable(app);
         boolean v6 = state.optBoolean("ipv6"), override = state.optBoolean("dnsOverride");
         JSONArray fallback = systemDns(app,v6);
-        boolean protectedConnection = tunnel && !state.optBoolean("allowDirectFallback",false);
-        JSONObject settings = obj("vpn",vpn,"ipv6",v6,"mode",protectedConnection?"global":state.optString("mode","rule"),
+        boolean protectedConnection = tunnel && ConnectionPolicy.strict(state);
+        JSONObject settings = obj("vpn",vpn,"ipv6",v6,"mode",ConnectionPolicy.mode(state),
                 "protectedConnection",protectedConnection,
                 "port",port,"controller",controller,"secret",secret,"bootstrap",fallback,
                 "unified",state.optBoolean("unified",true),"dns",override ? servers(state.optString("dns"),fallback) : fallback,
@@ -113,7 +113,7 @@ final class Core implements AutoCloseable {
                 "excluded",new JSONArray(profile.excluded(sub)),"policy",object(state,"policy"));
         if (override && !state.optString("nodeDns").trim().isEmpty())
             set(settings,"nodeDns",servers(state.optString("nodeDns"),fallback));
-        JSONObject prepared = Native.runtime(profile.config,settings);
+        JSONObject prepared = CoreBackend.configuration(profile.config,settings);
         via = prepared.optString("via"); landing = prepared.optString("landing");
         config = bytes(prepared.getString("config"));
     }
@@ -134,7 +134,7 @@ final class Core implements AutoCloseable {
         try {
             if (port > 0) try (ServerSocket test = new ServerSocket(port,1,InetAddress.getByName("127.0.0.1"))) {
                 if (!test.isBound()) throw new IOException();
-            } catch (IOException e) { throw new IllegalArgumentException("本地端口被占用，请在代理配置中修改"); }
+            } catch (IOException e) { throw new IllegalArgumentException("本地端口被占用，请在「设置管理 → 代理」修改本地代理端口"); }
             pid = Native.launch(executable,home.getAbsolutePath(),config,fd,false);
             if (pid <= 0) throw new IllegalArgumentException("无法启动内置内核");
             long deadline = SystemClock.elapsedRealtime() + 10000;
@@ -142,7 +142,7 @@ final class Core implements AutoCloseable {
                 if (!alive()) throw new IllegalArgumentException("内核未能启动，请检查节点和网络选项");
                 try {
                     JSONObject state = call("GET","/configs",null,900);
-                    if (state.optInt("mixed-port") == port && (!vpn || object(state,"tun").optBoolean("enable"))) {
+                    if (CoreBackend.matches(state,port,vpn)) {
                         String group = profile.group(sub);
                         String choice = profile.selected(sub);
                         choose("GLOBAL",landing.isEmpty() ? group : landing);

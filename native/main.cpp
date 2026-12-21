@@ -29,11 +29,8 @@ int main(int argc, char** argv) {
     QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
     QApplication app(argc, argv);
     app.setApplicationName("MaoLink");
-    app.setApplicationVersion("2.5.3");
+    app.setApplicationVersion("2.5.4");
     app.setQuitOnLastWindowClosed(false);
-#ifdef MAOLINK_LITE
-    ml::package::hasSingBox = false;
-#endif
     if (app.arguments().contains("--self-test")) {
         // Exercise the deployed Qt plugin, embedded resources, exporter and core.
         // No login, persisted state, system proxy, TUN or outbound connection.
@@ -45,7 +42,7 @@ int main(int argc, char** argv) {
             ml::package::componentRoot = sandbox.path() + "/components";
             const auto root = ml::package::root();
             if (!standalone::prepare(root) ||
-                QFile::exists(root + "/core/sing-box.exe") != ml::package::hasSingBox ||
+                QFile::exists(root + "/core/sing-box.exe") ||
                 !QFile::exists(root + "/licenses/Qt-NOTICE.txt"))
                 return 9;
             QFile broken(root + "/core/geosite.dat");
@@ -83,18 +80,97 @@ int main(int argc, char** argv) {
                 return 2;
             test.render(Window::Settings);
             QApplication::processEvents();
-            for (auto id : {"nav-settings", "settingsSections", "theme", "languageChoice", "startup",
+            auto widget = [&](const char* name) { return test.content->findChild<QWidget*>(name); };
+            auto press = [&](const char* name) {
+                auto* target = test.content->findChild<QPushButton*>(name);
+                if (!target || !target->isEnabled())
+                    throw std::runtime_error("missing or disabled test button");
+                target->click();
+                QApplication::processEvents();
+            };
+            for (auto id : {"nav-settings", "nav-logs", "settingsSections", "theme", "languageChoice", "startup",
                             "connectOnLogin", "resumeOnCrash", "closeBehavior", "autoLight", "quit",
-                            "settings-proxy", "settings-rules", "settings-logs", "settings-about"})
-                if (!test.content->findChild<QWidget*>(id))
+                            "settings-connections", "port", "ruleEditor", "landingEditor", "runtimeDNS",
+                            "networkTools", "trafficPanel", "modeUser", "modeService", "allowDirectFallback",
+                            "developerOptions", "authorInfo", "releaseNetworkGuard"})
+                if (!widget(id))
                     return 16;
-            test.runtime.sing = true;
-            if (test.chosenCore().singBox() != ml::package::hasSingBox)
+            if (widget("nav-connections") || widget("coreChoice") || widget("coreCheck") || widget("logView") ||
+                widget("releaseNetworkGuard")->isEnabled())
                 return 14;
-            test.render(Window::Advanced);
-            const auto choice = test.content->findChild<QComboBox*>("coreChoice");
-            if (!choice || choice->count() != (ml::package::hasSingBox ? 2 : 1))
+            for (int i = 0; i < 6; ++i) {
+                const auto id = "section-" + QByteArray::number(i);
+                press(id.constData());
+                if (test.settingsSection != i)
+                    return 32;
+            }
+            press("section-0");
+            press("settings-connections");
+            if (test.page != Window::Connections || !widget("backSettings"))
+                return 24;
+            press("backSettings");
+            press("nav-logs");
+            if (test.page != Window::Logs || !widget("logView") || widget("logThreshold") ||
+                widget("exportDiagnostics") || widget("backSettings"))
+                return 25;
+            press("nav-settings");
+            press("runtimeDNS");
+            auto* port = test.content->findChild<QSpinBox*>("port");
+            port->setValue(test.port + 1);
+            press("developerOptions");
+            if (!widget("coreCheck") || !test.networkDraft || !test.networkDraft->dns ||
+                test.content->findChild<QSpinBox*>("port")->value() != test.port + 1)
+                return 26;
+            // Both editors share one saved policy, but have independent drafts.
+            test.content->findChild<QLineEdit*>("ruleValue")->setText("example.org");
+            press("landingAdd");
+            test.content->findChild<QLineEdit*>("landingServer")->setText("127.0.0.1");
+            test.content->findChild<QLineEdit*>("landingPort")->setText("11080");
+            test.landingPanel->findChild<QPushButton*>("policySave")->click();
+            QApplication::processEvents();
+            if (test.policy.at("landings").size() != 1 || !test.policy.at("rules").empty() ||
+                test.content->findChild<QLineEdit*>("ruleValue")->text() != "example.org")
+                return 33;
+            test.rulePanel->findChild<QPushButton*>("policySave")->click();
+            QApplication::processEvents();
+            if (test.policy.at("landings").size() != 1 || test.policy.at("rules").size() != 1 ||
+                !test.networkDraft || !test.portDraft)
+                return 34;
+            press("undoNetwork");
+            test.content->findChild<QSpinBox*>("port")->setValue(test.port);
+            if (test.hasEdits())
+                return 27;
+            press("nav-logs");
+            if (!widget("logThreshold") || !widget("exportDiagnostics"))
+                return 28;
+            press("nav-settings");
+            press("developerOptions");
+            auto legacy = test.runtime.serialize();
+            legacy["singBox"] = true;
+            legacy["allowDirectFallback"] = true;
+            auto old = ml::RuntimeOptions::from(legacy);
+            if (old.serialize().contains("singBox") || !old.allowDirectFallback || !test.storeRuntime(old) ||
+                test.effectiveMode() != "rule")
                 return 15;
+            test.render(Window::Settings);
+            press("allowDirectFallback");
+            if (test.runtime.allowDirectFallback || test.effectiveMode() != "global" || test.mode != "rule")
+                return 29;
+            test.recordGuard(std::nullopt);
+            if (test.guardPending)
+                return 35;
+            test.recordGuard(std::nullopt, true);
+            if (!test.guardPending || test.guardConfirmed)
+                return 36;
+            test.recordGuard(true);
+            test.render(Window::Settings);
+            press("allowDirectFallback");
+            if (!test.guardConfirmed || test.runtime.allowDirectFallback ||
+                test.content->findChild<QPushButton*>("allowDirectFallback")->isChecked())
+                return 37;
+            test.recordGuard(false);
+            if (test.guardPending || test.guardConfirmed)
+                return 38;
             const auto config = account::importText("anytls://demo-only@127.0.0.1:8443/#Local");
             if (config.files.count != 1 || config.files.singbox.empty())
                 return 3;
@@ -107,11 +183,6 @@ int main(int argc, char** argv) {
             ml::Engine protectedCore;
             protectedCore.start(config.files.yaml, 10090, "rule", true, {}, {}, true, {}, false, {}, {}, {}, true,
                                 {}, true); // Validate service policy and kernel configuration only.
-            if (ml::package::hasSingBox) {
-                ml::Engine box;
-                box.setCore({QString::fromLatin1(ml::singBoxVersion), {}, {}});
-                box.start(config.files.yaml, 10090, "rule", false, {}, {}, false, {}, false, {}, {}, {}, true);
-            }
             // Exercise metadata refresh without requesting a profile or contacting the provider.
             int calls = 0;
             auto usage = account::usage(L"https://example.org/", "session-test", [&](const account::Request& req) {
@@ -177,10 +248,10 @@ int main(int argc, char** argv) {
             auto automatic = test.urlTest("Auto");
             if (!automatic || test.autoOn || test.selected() != "Auto" || !test.displayed().contains("HK01") ||
                 automatic->nodes != std::vector<std::string>{"JP01"})
-                return 24;
+                return 30;
             test.render(Window::Nodes);
             if (test.content->findChild<QPushButton*>("smart"))
-                return 25;
+                return 31;
             return 0;
         } catch (...) {
             return 4;

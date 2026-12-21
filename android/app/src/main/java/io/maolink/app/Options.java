@@ -15,27 +15,19 @@ import static io.maolink.app.Util.*;
 import static io.maolink.app.Palette.*;
 
 final class Options extends Ui {
-    private static final String[] GROUPS={"外观与语言","启动与关闭","代理与分流","流量与诊断","应用"};
-    private static final String[] SHORT={"外观","启动","代理","诊断","应用"};
+    private static final String[] GROUPS={"网络与保护","本地代理","自定义规则","外观与语言","流量与测试","应用与数据"};
+    private static final String[] SHORT={"网络","代理","分流","常规","工具","应用"};
     private static final String[] LANGUAGES={"中文","English","繁體中文","한국어","日本語","Tiếng Việt","فارسی"};
     private static final String[] THEMES={"day","night","system","auto"};
-    private final TextView[] anchors=new TextView[5], heads=new TextView[5];
+    private final TextView[] anchors=new TextView[GROUPS.length], heads=new TextView[GROUPS.length];
     private int requested=-1;
+    private String displayedVpnStatus;
     private final JSONObject policy;
-    private final String pageName;
-    Options(MainActivity a,String page) { super(a); policy=object(state,"policy"); pageName=page; }
+    Options(MainActivity a) { super(a); policy=object(state,"policy"); }
     @Override void build() {
-        switch (pageName) {
-            case "代理配置": proxy(); return;
-            case "内核与网络": network(); return;
-            case "落地代理": policies(true); return;
-            case "自定义规则": policies(false); return;
-            case "关于 MaoLink": about(); return;
-            case "本机数据": data(); return;
-        }
         LinearLayout bar=row(); pad(bar,3,3); bar.setBackground(bg(p.dark?0x8918192c:0x197185a6,12));
         add(frame,bar,MATCH_PARENT,44,0,15,2,15,1);
-        for (int i=0;i<5;i++) {
+        for (int i=0;i<heads.length;i++) {
             final int idx=i;
             TextView anchor=anchors[i]=center(t(SHORT[i]),13,p.muted,true);
             anchor.setContentDescription(t(GROUPS[i])); pad(anchor,2,1);
@@ -49,61 +41,46 @@ final class Options extends Ui {
         }
         page();
         heads[0]=heading(body,GROUPS[0]);
-        appearance();
+        network();
         heads[1]=heading(body,GROUPS[1]);
-        launch();
+        proxy();
+        heading(body,"落地代理");
+        policies(true);
         heads[2]=heading(body,GROUPS[2]);
-        LinearLayout c=card();
-        link(c,"SlidersHorizontal","代理配置",endpoint(state.optInt("port",10090))+"  ·  节点测速",()->a.open("代理配置"));
-        rule(c,47);
-        link(c,"Cpu","内核与网络","Mihomo  ·  IPv6  ·  DNS",()->a.open("内核与网络"));
-        rule(c,47);
-        int selected=policy.optInt("landingIndex");
-        JSONArray list=array(policy,"landings");
-        JSONObject item=list.optJSONObject(selected);
-        String exit=policy.optBoolean("landingEnabled") && item!=null ?
-                item.optString("name").isEmpty()?item.optString("server"):item.optString("name") : t("已关闭");
-        link(c,"Server","落地代理","SOCKS5  ·  "+exit,()->a.open("落地代理"));
-        rule(c,47);
-        link(c,"ListFilter","自定义规则",t(policy.optBoolean("rulesEnabled")?"已开启":"已关闭")+
-                "  ·  "+array(policy,"rules").length()+" 条",()->a.open("自定义规则"));
+        policies(false);
         heads[3]=heading(body,GROUPS[3]);
-        c=card();
-        link(c,"ChartNoAxesCombined","本机流量统计","今日、近 7 天和近 30 天",()->a.open("本机流量统计"));
-        rule(c,47);
-        link(c,"Globe2","网站测试与 IP","直连与经内核对比、出口 IP",()->a.open("网站测试与 IP"));
-        rule(c,47);
-        link(c,"ScrollText","运行日志","筛选事件、导出诊断文件",()->a.open("运行日志"));
+        appearance();
+        heading(body,"启动与关闭");
+        launch();
         heads[4]=heading(body,GROUPS[4]);
-        c=card();
-        link(c,"CircleHelp","关于 MaoLink","Android  "+VERSION,()->a.open("关于 MaoLink"));
-        rule(c,47);
-        link(c,"Database","本机数据","订阅与缓存管理",()->a.open("本机数据"));
-        rule(c,47);
-        link(c,"LogOut","退出程序","",a::exit);
-        TextView footer=center("MaoLink  "+VERSION+"   ·   Android",12,p.muted,false);
-        add(body,footer,MATCH_PARENT,40,0,0,6,0,0);
+        tools();
+        heads[5]=heading(body,GROUPS[5]);
+        data();
+        heading(body,"关于 MaoLink");
+        about();
+        developer();
+        link(card(),"LogOut","退出程序","",a::exit);
+        space(body,8);
         scroll.setOnTouchListener((v,event)->{
             if (event.getAction()==MotionEvent.ACTION_DOWN) requested=-1;
             return false;
         });
         scroll.setOnScrollChangeListener((v,x,y,ox,oy)-> {
             int which=0;
-            for (int k=1;k<5;k++) if (y+dp(23)>=heads[k].getTop()) which=k;
-            if (y+scroll.getHeight()>=body.getHeight()-dp(2)) which=4;
+            for (int k=1;k<heads.length;k++) if (y+dp(23)>=heads[k].getTop()) which=k;
+            if (y+scroll.getHeight()>=body.getHeight()-dp(2)) which=heads.length-1;
             highlight(requested>=0?requested:which);
         });
         highlight(a.settingsGroup);
     }
     @Override void restore(int y) {
-        if (!pageName.isEmpty()) { super.restore(y); return; }
         requested=a.settingsGroup;
         super.restore(y);
-        scroll.post(()->{ if (a.screen==this) { highlight(a.settingsGroup); requested=-1; } });
+        scroll.post(()->{ requested=-1; if (a.screen==this) highlight(a.settingsGroup); });
     }
     private void highlight(int index) {
         if (a.screen==this) a.settingsGroup=index;
-        for (int i=0;i<5;i++) {
+        for (int i=0;i<heads.length;i++) {
             boolean selected=i==index;
             heads[i].setTextColor(selected?p.accent:p.ink);
             heads[i].setAccessibilityHeading(true);
@@ -111,6 +88,26 @@ final class Options extends Ui {
             anchors[i].setBackground(selected?bg(p.white,10):null);
             anchors[i].setSelected(selected);
         }
+    }
+    private void tools() {
+        LinearLayout c=card();
+        link(c,"ChartNoAxesCombined","查看流量统计","今日、近 7 天和近 30 天",()->a.open("本机流量统计"));
+        rule(c,47);
+        Diagnostics.trafficSettings(this,c);
+        c=card();
+        link(c,"Globe2","网站测试与 IP","测试网站、查询出口 IP",()->a.open("网站测试与 IP"));
+        rule(c,47);
+        Diagnostics.ipSettings(this,c);
+        hint(body,"仅在网站测试页自动刷新 IP。查询服务可以看到出口 IP。");
+    }
+    private void developer() {
+        boolean enabled=state.optBoolean("developerOptions");
+        LinearLayout c=card();
+        toggle(c,"SlidersHorizontal","开发者选项","显示日志级别、调试事件和诊断导出",enabled,on->app.save("developerOptions",on));
+        if (!enabled) return;
+        rule(c,47);
+        Diagnostics.logSettings(this,c);
+        Diagnostics.logActions(this,c);
     }
     private void appearance() {
         LinearLayout c=card();
@@ -166,11 +163,6 @@ final class Options extends Ui {
         LinearLayout c=card();
         toggle(c,"Power","打开时自动连接","仅在已有可用订阅时连接",state.optBoolean("autoConnect"),v->app.save("autoConnect",v));
         rule(c,47);
-        link(c,"Shield","始终开启 VPN","在系统 VPN 设置中管理开机连接",()->{
-            try { a.startActivity(new Intent(Settings.ACTION_VPN_SETTINGS)); }
-            catch (Exception ignored) { info("始终开启 VPN","在系统设置中打开网络与互联网 → VPN，点 MaoLink 旁边的设置。"); }
-        });
-        rule(c,47);
         toggle(c,"RefreshCcw","异常退出后重连","内核意外停止时自动重试",state.optBoolean("recover",true),v->app.save("recover",v));
         rule(c,47);
         String[] choices={"后台运行","断开并退出"};
@@ -186,15 +178,15 @@ final class Options extends Ui {
         toggle(c,"Zap","轻量模式","减少背景绘制与列表刷新",p.light,v->app.save("lightweight",v));
     }
     private void proxy() {
-        page();
         int port=state.optInt("port",10090);
-        heading(body,"本地代理");
+        hint(body,"本机应用可通过这个地址接入 MaoLink。HTTP 与 SOCKS5 共用端口。");
         LinearLayout c=card();
         option(c,"Cable","本地代理端口",String.valueOf(port),()->off(()->edit("本地代理端口",String.valueOf(port),"10090",
                 "HTTP 和 SOCKS5 共用回环地址，可设置 1024 至 65535。",v->app.edit(true,null,"port",port(v,1024)))));
         rule(c,47);
         link(c,"Copy","复制地址",endpoint(port),()->a.copyText(endpoint(port)));
-        rule(c,47);
+        heading(body,"终端代理");
+        c=card();
         boolean terminal=state.optBoolean("terminalEnabled");
         toggle(c,"FileCode2","终端代理","在概览显示本地地址，复制命令后在终端执行",terminal,
                 on->app.save("terminalEnabled",on));
@@ -211,34 +203,69 @@ final class Options extends Ui {
         option(c,"Gauge","批量测速并发",String.valueOf(state.optInt("parallel",3)),()->menu("批量测速并发",values,
                 state.optInt("parallel",3)-1,k->app.save("parallel",k+1)));
         rule(c,47);
-        link(c,"Activity","节点测速","在节点页单独或批量发起",()->a.tab(MainActivity.NODES));
+        link(c,"Activity","前往节点测速","在节点页单独或批量发起",()->a.tab(MainActivity.NODES));
         hint(body,"测速会通过对应节点请求 www.gstatic.com/generate_204。手动测速不会自动开启系统 VPN。");
     }
     private void network() {
-        page(); heading(body,"内核");
+        boolean strict=ConnectionPolicy.strict(state);
         LinearLayout c=card();
-        item(c,"Cpu","Mihomo",ENGINE+"  ·  随安装包更新");
+        link(c,"Activity","实时连接","查看流量、筛选或关闭连接",()->a.open("实时连接"));
         rule(c,47);
-        toggle(c,"Shield","允许直连回退","默认关闭，系统阻止未经过 VPN 的连接",state.optBoolean("allowDirectFallback",false),on->off(()->{
-            if (on) confirm("允许直连回退","VPN 失效时可能直接访问网站并暴露本地公网 IP。系统 VPN 锁定也需手动关闭。","允许",()->app.edit(true,null,"allowDirectFallback",true));
-            else app.edit(true,null,"allowDirectFallback",false);
-        }));
+        toggle(c,"Shield","允许直连回退",strict?"严格保护 · 仅 VPN 和全局代理":"允许规则分流和仅本地端口，断线后可能直连",
+                !strict,on->off(()->changeFallback(on)));
         rule(c,47);
-        link(c,"Shield","系统 VPN 防泄漏","开启始终开启 VPN 和阻止无 VPN 的连接",()->{
+        displayedVpnStatus=vpnStatus(strict);
+        link(c,"ShieldCheck","系统 VPN 设置",displayedVpnStatus,()->{
             try { a.startActivity(new Intent(Settings.ACTION_VPN_SETTINGS)); }
-            catch (Exception ignored) { info("系统 VPN 防泄漏","在系统设置中打开网络与互联网 → VPN，点 MaoLink 旁边的设置。"); }
+            catch (Exception ignored) { info("系统 VPN 设置","打开系统设置中的网络与互联网 → VPN，选择 MaoLink。"); }
         });
-        hint(body,"严格保护需要 Android 10 或更新版本，并由 Android 系统锁定 VPN。主动断开后系统仍会阻止联网，直至关闭系统锁定或恢复 VPN。");
-        rule(c,47);
-        toggle(c,"Network","IPv6","在隧道和内核 DNS 中启用 IPv6",state.optBoolean("ipv6"),on->off(()->app.edit(true,null,"ipv6",on)));
-        heading(body,"DNS");
+        if (strict) {
+            hint(body,Build.VERSION.SDK_INT<29?"严格保护需要 Android 10 或更高版本。当前系统需允许直连回退才能连接。":
+                    "请在系统中为 MaoLink 开启「始终开启 VPN」和「阻止无 VPN 的连接」。后者会在主动断开时继续阻止联网。");
+        } else hint(body,"系统 VPN 锁定独立生效。允许回退后，系统仍可能阻止设备直连。");
+        heading(body,"DNS 与 IPv6");
         c=card();
-        toggle(c,"Router","DNS 覆写","停用时使用系统网络 DNS",state.optBoolean("dnsOverride"),on->off(()->app.edit(true,null,"dnsOverride",on)));
+        toggle(c,"Network","IPv6","在隧道和内核 DNS 中启用 IPv6",state.optBoolean("ipv6"),on->off(()->app.edit(true,null,"ipv6",on)));
         rule(c,47);
-        link(c,"Globe2","常规 DNS",state.optString("dns").isEmpty()?"system":state.optString("dns"),()->dns(false));
+        toggle(c,"Router","DNS 覆写",strict?"严格保护时仅节点 DNS 覆写生效":"关闭时使用系统 DNS 和订阅的节点解析设置",
+                state.optBoolean("dnsOverride"),on->off(()->app.edit(true,null,"dnsOverride",on)));
+        rule(c,47);
+        link(c,"Globe2","常规 DNS",state.optString("dns").isEmpty()?"跟随系统":state.optString("dns"),()->dns(false));
         rule(c,47);
         link(c,"Server","节点 DNS",state.optString("nodeDns").isEmpty()?"沿用订阅解析配置":state.optString("nodeDns"),()->dns(true));
-        hint(body,"节点 DNS 只负责解析代理服务器域名。连接时更改网络选项需要先断开。");
+        hint(body,strict?"严格保护使用经代理的加密 DNS。常规 DNS 在允许直连回退后生效。":"节点 DNS 只解析代理服务器的域名。");
+    }
+    void refreshVpnStatus() {
+        if (app.status==App.ON && !vpnStatus(ConnectionPolicy.strict(app.state)).equals(displayedVpnStatus))
+            a.changed();
+    }
+    private String vpnStatus(boolean strict) {
+        MaoVpn service=app.owner;
+        if (service==null || status!=App.ON || Build.VERSION.SDK_INT<29)
+            return strict?"连接时检查系统 VPN 锁定":"管理始终开启 VPN 和系统锁定";
+        try {
+            if (service.systemProtected()) return "始终开启 VPN 和系统锁定均已启用";
+            if (strict) return "系统锁定未生效，请检查 VPN 设置";
+            return service.isAlwaysOn()?"始终开启 VPN 已启用，系统未锁定":"未启用系统 VPN 锁定";
+        } catch (RuntimeException e) { return "无法读取锁定状态，请在系统设置中确认"; }
+    }
+    private void changeFallback(boolean allow) {
+        if (!allow) {
+            if (app.profile!=null && ConnectionPolicy.directTarget(app.profile.selected(Profile.active(state)))) {
+                info("严格保护","当前订阅选择了直连策略，请先选择一个代理节点或代理组。");
+                return;
+            }
+            if (Build.VERSION.SDK_INT<29) {
+                info("严格保护","当前系统无法核验 VPN 锁定。严格保护需要 Android 10 或更高版本。");
+                return;
+            }
+            app.edit(true,null,"allowDirectFallback",false);
+            return;
+        }
+        String transport=state.optBoolean("vpn",true)?"VPN 模式":"仅本地端口";
+        String mode=MODE_NAMES[index(MODES,state.optString("mode","rule"))];
+        confirm("允许直连回退","将恢复「"+transport+"」和「"+mode+"」路由。直连可能暴露本地公网 IP。系统 VPN 锁定需在系统设置中单独管理。",
+                "允许",()->app.edit(true,null,"allowDirectFallback",true));
     }
     private void dns(boolean node) {
         off(()->{
@@ -261,12 +288,12 @@ final class Options extends Ui {
         off(()->app.edit(true,null,"policy",next));
     }
     private void policies(boolean landing) {
-        page();
         String key=landing?"landings":"rules", enable=landing?"landingEnabled":"rulesEnabled";
         JSONArray items=array(policy,key);
         LinearLayout top=card();
         toggle(top,landing?"Server":"ListFilter",landing?"启用落地代理":"启用自定义规则",
-                landing?"先走入口节点，再走选中的 SOCKS5 出口":"规则模式下优先按列表顺序匹配",
+                landing?"先经过所选节点，再从远端 SOCKS5 服务器访问网站":
+                        ConnectionPolicy.mode(state).equals("rule")?"按列表顺序优先匹配":"规则已保留，仅在规则模式下生效",
                 policy.optBoolean(enable),on->store(set(copy(policy),enable,on)));
         rule(top,0);
         LinearLayout actions=actions(top,10);
@@ -362,12 +389,9 @@ final class Options extends Ui {
         }
     }
     private void about() {
-        page();
-        LinearLayout hero=card(body,10,18,23); hero.setGravity(Gravity.CENTER_HORIZONTAL);
-        add(hero,icon("brand",62,0),62,62);
-        add(hero,center("MaoLink",22,p.ink,true),MATCH_PARENT,37,0,0,8,0,0);
-        add(hero,center("Android  "+VERSION+"   ·   第三方客户端",13,p.muted,false),MATCH_PARENT,24);
         LinearLayout c=card();
+        item(c,"Cpu","MaoLink  "+VERSION,"Android  ·  Mihomo "+ENGINE+"  ·  随安装包更新");
+        rule(c,47);
         link(c,"ExternalLink","作者","DSQH（淡水千痕） · bilibili",()->{
             try { a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://space.bilibili.com/247027649"))); }
             catch (Exception e) { app.toast("未找到浏览器"); }
@@ -386,12 +410,8 @@ final class Options extends Ui {
         hint(body,"订阅、节点凭据与统计保存在本机。网站测试、测速、同步和 IP 查询会向相应的服务发起网络请求。");
     }
     private void data() {
-        page();
         LinearLayout c=card();
         link(c,"Cloud","订阅管理",array(state,"subscriptions").length()+" 份  ·  本机加密保存",()->a.tab(MainActivity.SUBS));
-        rule(c,47);
-        link(c,"Trash2","清除流量记录","清除本机历史与排行，保留订阅",()->confirm("清除流量记录","清除后无法恢复。","清除",()->
-                app.task(()->app.traffic.clear(app.vault,false),()->app.toast("已清除记录"))));
         rule(c,47);
         link(c,"Smartphone","系统应用信息","通知、权限与存储",()->{
             try { a.startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+a.getPackageName()))); }

@@ -42,13 +42,15 @@ void Window::loadUpdates() {
     connect(&progressTimer, &QTimer::timeout, this, &Window::refreshUpdate);
 }
 void Window::refreshUpdate() {
-    if (page != Advanced || !content || lightweight)
+    if (page != Settings || !content || lightweight)
         return;
     const bool service = !network && ml::serviceMode::enabled();
-    const bool userMihomo = !service && !runtime.sing;
-    const bool pending = running && userMihomo && installed.version() != activeCore;
+    const bool pending = running && !service && installed.version() != activeCore;
+    const auto version = service ? QString::fromLatin1(ml::bundledCoreVersion)
+                         : running ? activeCore
+                                   : installed.version();
     if (auto l = content->findChild<QLabel*>("coreCurrent"))
-        l->setText("Mihomo  " + (running && userMihomo ? activeCore : installed.version()));
+        l->setText("Mihomo  " + version);
     if (auto line = content->findChild<QLabel*>("coreUpdateHint")) {
         QString hint = coreStatus;
         const auto percent = upgradeProgress.percent.load();
@@ -60,8 +62,10 @@ void Window::refreshUpdate() {
             hint = QString("正在下载官方稳定版  ·  %1%").arg(percent);
         if (pending && !checking)
             hint = installed.version() + " 已就绪，下次启动内核时切换";
-        if (hint.isEmpty() && !userMihomo)
-            hint = "更新仅适用于用户模式下的 Mihomo";
+        if (service) {
+            const auto note = "服务模式使用内置版本。更新仅适用于用户模式（" + installed.version() + "）。";
+            hint = hint.isEmpty() ? note : note + "\n" + hint;
+        }
         if (hint.isEmpty())
             hint = installed.bundled() ? "Windows x64  ·  内置稳定版" : "Windows x64  ·  官方稳定版";
         line->setText(hint);
@@ -98,7 +102,7 @@ void Window::coreControls(QVBoxLayout* panel) {
     status->setObjectName("coreUpdateHint");
     info->addWidget(status);
     head->addWidget(button("恢复内置", [this] { rollbackCore(false); }, "text", {}, "coreRollback"));
-    head->addWidget(button("重启切换", [this] { restartCore(); }, "primary", {}, "coreApply"));
+    head->addWidget(button("重启内核", [this] { restartCore(); }, "primary", {}, "coreApply"));
     head->addWidget(button("检查更新", [this] { checkUpdate(true); }, "subtle", "RefreshCw", "coreCheck"));
     head->addWidget(button(
         "取消更新",
@@ -111,7 +115,7 @@ void Window::coreControls(QVBoxLayout* panel) {
     auto options = row();
     panel->addLayout(options);
     options->addWidget(
-        titleBlock("CloudDownload", "自动更新内核", "每天检查官方稳定版，自动下载校验，下次启动内核生效"), 1);
+        titleBlock("CloudDownload", "自动更新内核", "每天检查官方稳定版，下载校验后，下次以用户模式启动时生效"), 1);
     options->addWidget(optionSwitch("自动更新内核", "coreAuto", autoUpgrade, [this](bool on) {
         if (!network && !persist(on, lastCheck)) {
             refreshUpdate();
@@ -163,9 +167,13 @@ void Window::checkUpdate(bool manual) {
                 coreStatus = upgraded ? "已通过校验，" + installed.version() + " 已就绪" : "已是最新稳定版";
                 log("Mihomo " + installed.version() + " · " + coreStatus);
                 refreshUpdate();
-                if (upgraded || manual)
-                    notify(upgraded && running ? "内核更新已就绪，下次启动内核时生效，当前连接保持运行"
-                                               : coreStatus);
+                if (upgraded || manual) {
+                    if (ml::serviceMode::enabled())
+                        notify("用户模式  ·  " + coreStatus);
+                    else
+                        notify(upgraded && running ? "内核更新已就绪，下次启动内核时生效，当前连接保持运行"
+                                                   : coreStatus);
+                }
             };
         },
         [this, manual](QString error) {
@@ -184,8 +192,8 @@ void Window::checkUpdate(bool manual) {
 void Window::rollbackCore(bool failed) {
     if (!failed && (checking || installed.bundled() ||
                     !confirm(this, "恢复内置内核",
-                             "恢复到随包的 Mihomo " + QString(ml::bundledCoreVersion) +
-                                 " 并关闭自动更新？现有连接保持运行，下次启动内核时切换。")))
+                             "将用户模式恢复到随包的 Mihomo " + QString(ml::bundledCoreVersion) +
+                                 " 并关闭自动更新？现有连接保持运行，下次以用户模式启动时生效。")))
         return;
     bool ok = true;
     if (!network) {

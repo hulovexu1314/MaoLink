@@ -16,6 +16,7 @@ using namespace wire;
 using Json = nlohmann::json;
 std::atomic_bool selected{false};
 std::atomic_bool managing{false};
+std::atomic_bool requestedGuard{false};
 enum class State { Missing, Off, Ready, Pending, Outdated, Unavailable };
 struct Status {
     State state = State::Unavailable;
@@ -93,7 +94,10 @@ class Remote final : public Lease {
             if (guarded) {
                 auto config = Json::parse(runtime);
                 config["maolink-guard"] = true;
-                wire::send(pipe.get(), config.dump(), 12000);
+                const auto payload = config.dump();
+                // A failed write or missing reply can still leave persistent filters in place.
+                requestedGuard = true;
+                wire::send(pipe.get(), payload, 12000);
             } else
                 wire::send(pipe.get(), runtime, 12000);
             const auto answer = Json::parse(receive(pipe.get(), 16000, 512));
@@ -214,37 +218,61 @@ std::unique_ptr<Lease> launch(const std::string& runtime, bool guarded) {
     return std::make_unique<Remote>(runtime, guarded);
 }
 
-bool guardActive() {
+bool guardRequested() noexcept {
+    return requestedGuard.load();
+}
+void resetGuardRequest() noexcept {
+    requestedGuard = false;
+}
+static bool guardControl(const char* command) {
     const auto state = inspect();
-    if (state.state != State::Ready)
-        return false;
+    require(state.state == State::Ready, "请先安装并启动匹配版本的 MaoLink 服务以管理网络保护");
     auto pipe = connect(pipeName, state.pid, 4000);
-    wire::send(pipe.get(), Json{{"guard-control", "status"}}.dump(), 2000);
+    wire::send(pipe.get(), Json{{"guard-control", command}}.dump(), 2000);
     auto answer = Json::parse(receive(pipe.get(), 5000, 128));
     wire::send(pipe.get(), "ok", 500);
     return answer.at("active").get<bool>();
 }
-static void setGuard(bool on) {
-    const auto state = inspect();
-    require(state.state == State::Ready, "请先安装并启动匹配版本的 MaoLink 服务以管理网络保护");
-    auto pipe = connect(pipeName, state.pid, 4000);
-    wire::send(pipe.get(), Json{{"guard-control", on ? "arm" : "release"}}.dump(), 2000);
-    auto answer = Json::parse(receive(pipe.get(), 5000, 128));
-    wire::send(pipe.get(), "ok", 500);
-    require(answer.at("active") == on, on ? "无法确认 Windows 网络保护已启用" : "Windows 网络保护尚未解除");
+std::optional<bool> guardState() noexcept {
+    try {
+        return guardControl("status");
+    } catch (...) {
+        // A stopped or busy service does not establish that the filters were removed.
+        return std::nullopt;
+    }
 }
-void armGuard() { setGuard(true); }
-void releaseGuard() { setGuard(false); }
+void releaseGuard() {
+    require(!guardControl("release"), "Windows 网络保护尚未解除");
+}
 
 class Panel final : public QWidget {
     std::function<bool()> occupied;
     bool offline;
+    std::function<void(std::function<void()>)> prepare;
+    std::function<void(bool, const QString&)> changed;
+    std::function<bool()> guarded;
+    Status shown;
     QLabel* statusLabel = ui::label("", "muted", true);
     QLabel* notice = ui::label("", "warning", true);
     QPushButton *user, *serviceButton, *install, *start, *stop, *remove;
+
+    bool idle() const { return !offline && !managing && !occupied(); }
+    bool allowed(Action action, State state) const {
+        switch (action) {
+        case Action::Install:
+            return state == State::Missing;
+        case Action::Start:
+            return state == State::Off;
+        case Action::Stop:
+            return state == State::Ready && !guarded();
+        case Action::Remove:
+            return state == State::Outdated || ((state == State::Ready || state == State::Off) && !guarded());
+        }
+        return false;
+    }
     void refresh(QString info = {}) {
-        const auto current = offline ? Status{} : inspect();
-        const auto state = current.state;
+        shown = offline ? Status{} : inspect();
+        const auto state = shown.state;
         const auto msg = offline                    ? "离线检查，未访问系统服务"
                          : state == State::Missing  ? "服务未安装"
                          : state == State::Off      ? "服务已停止"
@@ -253,6 +281,7 @@ class Panel final : public QWidget {
                          : state == State::Outdated ? "服务版本不匹配"
                                                     : "无法核对系统服务，请检查权限或同名服务";
         const bool on = enabled() && !offline;
+        const bool available = idle();
         statusLabel->setText(QString(on ? "服务模式" : "用户模式") + "  ·  " + msg);
         user->setChecked(!on);
         serviceButton->setChecked(on);
@@ -260,85 +289,126 @@ class Panel final : public QWidget {
         start->setVisible(state == State::Off);
         stop->setVisible(state == State::Ready);
         remove->setVisible(state == State::Ready || state == State::Off || state == State::Outdated);
-        serviceButton->setEnabled(!offline &&
+        user->setEnabled(available && !guarded());
+        serviceButton->setEnabled(available &&
                                   (state == State::Missing || state == State::Ready || state == State::Off));
+        install->setEnabled(available);
+        start->setEnabled(available);
+        stop->setEnabled(available && allowed(Action::Stop, state));
+        remove->setEnabled(available && allowed(Action::Remove, state));
         if (info.isEmpty() && managing)
             info = "正在等待 Windows 完成服务操作…";
+        if (info.isEmpty() && !offline && occupied())
+            info = "请先断开连接或等待当前操作完成，再切换模式或管理服务";
         if (info.isEmpty() && state == State::Outdated)
-            info = "请卸载旧服务，再为当前版本重新安装";
+            info = "请卸载旧服务，再为当前版本重新安装。卸载会解除网络保护。";
+        if (info.isEmpty() && !offline && guarded())
+            info = state == State::Ready ? "切回用户模式或停止服务前，请先解除网络保护。"
+                                         : "请先恢复服务并解除网络保护，再切回用户模式。";
         if (info.isEmpty() && on && state != State::Ready)
             info = "服务不可用，请启动服务或切回用户模式";
-        if (info.isEmpty() && occupied())
-            info = "请先断开连接并停止内核，再切换模式或管理服务";
         notice->setText(info);
         notice->setVisible(!info.isEmpty());
     }
-    bool idle() {
-        if (managing || offline || occupied()) {
-            refresh();
-            return false;
-        }
-        return true;
-    }
     void choose(bool on) {
-        if (!idle())
+        // Restore the actual selection before a confirmation dialog or an asynchronous warm-up shutdown.
+        refresh();
+        if (!idle() || (!on && guarded()))
             return;
-        if (on) {
-            auto state = inspect().state;
-            if (state == State::Missing || state == State::Off) {
-                operation(state == State::Missing ? Action::Install : Action::Start, true);
-                return;
-            }
-            if (state != State::Ready) {
-                refresh("服务暂不可用，请刷新状态或使用用户模式");
-                return;
-            }
+        if (on && (shown.state == State::Missing || shown.state == State::Off)) {
+            operation(shown.state == State::Missing ? Action::Install : Action::Start);
+            return;
         }
-        refresh(persist(on) ? QString{} : QString("未能保存运行模式，请检查本机设置目录权限"));
+        if (on == enabled() || (on && shown.state != State::Ready))
+            return;
+        prepare([panel = QPointer<Panel>(this), on] {
+            if (!panel)
+                return;
+            panel->refresh();
+            if (!panel->idle() || (!on && panel->guarded()))
+                return;
+            if (on && panel->shown.state != State::Ready) {
+                panel->refresh("服务状态已变化，请确认服务运行后再选择服务模式");
+                return;
+            }
+            if (!persist(on)) {
+                panel->refresh("未能保存运行模式，请检查本机设置目录权限");
+                return;
+            }
+            panel->refresh();
+            panel->changed(false, {});
+        });
     }
-    void operation(Action action, bool switchAfter = false) {
-        if (!idle())
+    void operation(Action action) {
+        refresh();
+        const auto state = shown.state;
+        if (!idle() || !allowed(action, state))
             return;
-        const auto question = action == Action::Install ? "安装 MaoLinkCore 到 Program Files 并启动服务？服务随 "
-                                                          "Windows 启动，仅为安装用户的当前版本运行内置 Mihomo。"
-                              : action == Action::Start ? "启动 MaoLinkCore 服务？"
-                              : action == Action::Stop
-                                  ? "停止 MaoLinkCore，切回用户模式？服务会在下次开机时启动待命。"
-                                  : "卸载 MaoLinkCore 并删除服务组件，切回用户模式？本机配置将保留。";
-        if (!ui::confirm(this, "管理内核服务", QString(question) + "\n仅此操作请求管理员权限。") || !idle()) {
-            refresh();
+        const auto question =
+            action == Action::Install ? "安装 MaoLinkCore 到 Program Files，启动并切换到服务模式？"
+                                        "服务随 Windows 启动，仅为安装用户运行内置 Mihomo。"
+            : action == Action::Start ? "启动 MaoLinkCore 并切换到服务模式？"
+            : action == Action::Stop
+                ? "停止 MaoLinkCore 并切回用户模式？服务会在下次开机时启动待命。"
+                : "卸载 MaoLinkCore 并切回用户模式？卸载会解除网络保护，Windows 可能直接访问网络。"
+                  "本机配置将保留。";
+        QPointer<Panel> panel(this);
+        if (!ui::confirm(this, "管理内核服务", QString(question) + "\n仅此操作请求管理员权限。") || !panel)
             return;
-        }
+        panel->refresh();
+        if (!idle() || shown.state != state || !allowed(action, state))
+            return;
+        prepare([panel, action, state] {
+            if (!panel)
+                return;
+            panel->refresh();
+            if (panel->idle() && panel->shown.state == state && panel->allowed(action, state))
+                panel->run(action);
+        });
+    }
+    void run(Action action) {
         managing = true;
         setEnabled(false);
-        notice->setText("正在等待 Windows 完成服务操作…");
-        notice->show();
-        // Keep the requested operation alive even if the user navigates away from this page.
+        refresh();
+        // A page can be rebuilt during UAC. Complete the operation and notify its surviving window.
         auto watcher = new QFutureWatcher<QString>(qApp);
-        QObject::connect(watcher, &QFutureWatcher<QString>::finished, qApp,
-                         [panel = QPointer<Panel>(this), action, switchAfter, watcher] {
-                             auto result = watcher->result();
-                             watcher->deleteLater();
-                             managing = false;
-                             if ((result.isEmpty() || result == leftovers) && (!panel || !panel->occupied())) {
-                                 if (action == Action::Remove || action == Action::Stop) {
-                                     if (!persist(false))
-                                         result = "请手动切回用户模式";
-                                 } else if (switchAfter && (inspect().state != State::Ready || !persist(true)))
-                                     result = "服务已操作，请检查状态后再选择服务模式";
-                             }
-                             if (panel) {
-                                 panel->setEnabled(true);
-                                 panel->refresh(result);
-                             }
-                         });
-        const auto window = reinterpret_cast<HWND>(this->window()->winId());
+        QObject::connect(
+            watcher, &QFutureWatcher<QString>::finished, qApp,
+            [panel = QPointer<Panel>(this), owner = QPointer<QWidget>(window()), action, watcher, previous = shown,
+             callback = changed, busy = occupied] {
+                auto result = watcher->result();
+                watcher->deleteLater();
+                managing = false;
+                const auto current = inspect();
+                const bool enable = action == Action::Install || action == Action::Start;
+                const auto expected = enable ? State::Ready : action == Action::Stop ? State::Off : State::Missing;
+                const bool completed = (result.isEmpty() || result == leftovers) && current.state == expected;
+                if (completed) {
+                    if (owner && busy())
+                        result = "服务状态已更新，请等待当前操作完成后再选择运行模式";
+                    else if (!persist(enable))
+                        result = "服务状态已更新，请检查本机设置目录权限并重新选择运行模式";
+                } else if (result.isEmpty() || result == leftovers)
+                    result = "未能确认操作后的服务状态，请刷新状态并重试";
+                if (panel) {
+                    panel->setEnabled(true);
+                    panel->refresh(result);
+                }
+                if (owner &&
+                    (!panel || completed || current.state != previous.state || current.pid != previous.pid))
+                    callback(completed && action == Action::Remove, result);
+            });
+        const auto windowHandle = reinterpret_cast<HWND>(window()->winId());
         const auto helper = fs::path(ml::package::root().toStdWString()) / hostFile;
-        watcher->setFuture(QtConcurrent::run([action, window, helper] { return manage(action, window, helper); }));
+        watcher->setFuture(
+            QtConcurrent::run([action, windowHandle, helper] { return manage(action, windowHandle, helper); }));
     }
 
   public:
-    Panel(std::function<bool()> busy, bool dryRun) : occupied(std::move(busy)), offline(dryRun) {
+    Panel(std::function<bool()> busy, bool dryRun, std::function<void(std::function<void()>)> before,
+          std::function<void(bool, const QString&)> notify, std::function<bool()> isGuarded)
+        : occupied(std::move(busy)), offline(dryRun), prepare(std::move(before)), changed(std::move(notify)),
+          guarded(std::move(isGuarded)) {
         setObjectName("serviceModeControls");
         statusLabel->setObjectName("serviceModeStatus");
         auto body = ui::column(this, 9);
@@ -356,8 +426,8 @@ class Panel final : public QWidget {
             button->setCheckable(true);
             top->addWidget(button);
         }
-        body->addWidget(ui::label("用户模式以当前权限运行。服务模式仅支持内置 Mihomo，可由后台服务启用 TUN。"
-                                  "客户端退出时内核停止，服务继续待命。",
+        body->addWidget(ui::label("用户模式以当前权限运行 Mihomo。服务模式可启用 TUN 和网络保护。"
+                                  "切换时会停止预热内核，客户端退出后服务继续待命。",
                                   "muted", true));
         auto line = ui::row();
         body->addLayout(line);
@@ -368,7 +438,15 @@ class Panel final : public QWidget {
         for (auto button : {install, start, stop, remove})
             line->addWidget(button);
         line->addStretch();
-        line->addWidget(ui::button("刷新状态", [this] { refresh(); }, "text", "RefreshCw", "refreshService"));
+        line->addWidget(ui::button(
+            "刷新状态",
+            [this] {
+                const auto previous = shown;
+                refresh();
+                if (!managing && (guarded() || previous.state != shown.state || previous.pid != shown.pid))
+                    changed(false, {});
+            },
+            "text", "RefreshCw", "refreshService"));
         body->addWidget(notice);
         refresh();
         if (offline)
@@ -377,6 +455,9 @@ class Panel final : public QWidget {
 };
 } // namespace ml::serviceMode
 
-QWidget* ui::serviceModeControls(std::function<bool()> occupied, bool offline) {
-    return new ml::serviceMode::Panel(std::move(occupied), offline);
+QWidget* ui::serviceModeControls(std::function<bool()> occupied, bool offline,
+                                 std::function<void(std::function<void()>)> prepare,
+                                 std::function<void(bool removed, const QString& message)> changed, std::function<bool()> guarded) {
+    return new ml::serviceMode::Panel(std::move(occupied), offline, std::move(prepare), std::move(changed),
+                                      std::move(guarded));
 }

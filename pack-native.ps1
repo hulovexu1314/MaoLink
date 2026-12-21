@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
-$version = '2.5.3'
+$version = '2.5.4'
 $archiveName = "MaoLink-$version-windows-x64.zip"
 $build = Join-Path $PSScriptRoot 'build-native\msvc'
 $release = Join-Path $build 'Release'
@@ -66,7 +66,6 @@ $assets = [ordered]@{
     'Qt6Svg.dll' = 'EFAF94C5C757A430EC5B89FC209089B14171B5CCE945DB961C32264F1CC99F80'
     'platforms/qwindows.dll' = '12577A7C4F2230BBEA53F279573D7E3D1A08D631197855481E1E1580F61BB877'
     'core/mihomo-windows-amd64-compatible-v1.19.35.exe' = 'C9FD94DDD922BBF0151D046F3B3DB4F4BE02DA9F8BFC32CF288ACDE0CD507F27'
-    'core/sing-box.exe' = '60B7336156E510111D69EBE58A82D3CEF4F96450EE1C4AA65927BD2C4BF4F663'
     'core/Country.mmdb' = '875730720C3FB8523F9A868D11A94E08041F9BC4487CB80D2D207497B76A9294'
     'core/geosite.dat' = 'F29EF6FA36CF87A34A9892F87CC9B27E37D162A1AFCA024FDD746B8CA3277729'
 }
@@ -125,7 +124,6 @@ Add-DistributionFile 'licenses/Qt-NOTICE.txt' (Join-Path $notices 'Qt-NOTICE.txt
 Add-DistributionFile 'licenses/Qt-Attributions.txt' (Join-Path $notices 'Qt-Attributions.txt')
 Add-DistributionFile 'licenses/native-export.txt' (Join-Path $PSScriptRoot '..\native-export\licenses.txt')
 Add-DistributionFile 'licenses/lucide.txt' (Join-Path $PSScriptRoot 'native\licenses\lucide.txt')
-Add-DistributionFile 'licenses/sing-box.txt' (Join-Path $notices 'sing-box.txt')
 Add-DistributionFile 'README.md' (Join-Path $PSScriptRoot 'README.md')
 Add-DistributionFile 'subscription-formats.md' (Join-Path $PSScriptRoot 'docs\subscription-formats.md')
 Write-Output "Verified $($inputs.Count) input files for MaoLink $version x64."

@@ -103,7 +103,7 @@ bool Window::recoverConnection() {
         return true;
     }
     if (loginLaunch && route == "tun" && !allowLoginTun) {
-        information = "开机自启已就绪，请在「设置 → 启动与关闭」确认允许自启时连接 TUN";
+        information = "开机自启已就绪，请在「设置管理 → 常规」确认允许自启时连接 TUN";
         log(information, Level::Warning);
         render(page);
         return true;

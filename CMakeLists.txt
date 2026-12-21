@@ -1,9 +1,9 @@
 cmake_minimum_required(VERSION 3.25)
-project(MaoLink VERSION 2.5.3 LANGUAGES CXX RC)
+project(MaoLink VERSION 2.5.4 LANGUAGES CXX RC)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTORCC ON)
-option(MAOLINK_STATIC "Build Windows single-file editions with static Qt and CRT" OFF)
+option(MAOLINK_STATIC "Build a single-file Windows executable with static Qt and CRT" OFF)
 if(MAOLINK_STATIC)
   set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
   set(YAML_MSVC_SHARED_RT OFF CACHE BOOL "" FORCE)
@@ -66,11 +66,6 @@ add_dependencies(MaoLink MaoLinkService)
 target_link_libraries(MaoLink PRIVATE desktop)
 set(CORE_NAME "mihomo-windows-amd64-compatible-v1.19.35.exe")
 set(CORE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/compat-upstream/${CORE_NAME}")
-set(SING_PATH "${CMAKE_CURRENT_SOURCE_DIR}/compat-upstream/sing-box.exe")
-file(SHA256 "${SING_PATH}" SING_SHA)
-if(NOT SING_SHA STREQUAL "60b7336156e510111d69ebe58a82d3cef4f96450ee1c4aa65927bd2c4bf4f663")
-  message(FATAL_ERROR "Unexpected sing-box executable")
-endif()
 file(SHA256 "${CORE_PATH}" CORE_SHA)
 if(NOT CORE_SHA STREQUAL "c9fd94ddd922bbf0151d046f3b3db4f4be02da9f8bfc32cf288acde0cd507f27")
   message(FATAL_ERROR "Unexpected Mihomo executable")
@@ -81,7 +76,6 @@ else()
 add_custom_command(TARGET MaoLink POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:MaoLink>/core"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CORE_PATH}" "$<TARGET_FILE_DIR:MaoLink>/core/"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SING_PATH}" "$<TARGET_FILE_DIR:MaoLink>/core/"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/compat-upstream/geo/Country.mmdb" "${CMAKE_CURRENT_SOURCE_DIR}/compat-upstream/geo/geosite.dat" "$<TARGET_FILE_DIR:MaoLink>/core/"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:MaoLink> "$<TARGET_FILE_DIR:MaoLink>"
   COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:MaoLink>/platforms"

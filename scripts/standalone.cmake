@@ -1,5 +1,3 @@
-# Both editions use the same statically linked desktop library. Only the resource
-# set and availability of the optional sing-box runtime differ.
 get_target_property(qt_type Qt6::Core TYPE)
 if(NOT qt_type STREQUAL "STATIC_LIBRARY")
   message(FATAL_ERROR "MAOLINK_STATIC requires a static Qt SDK. Use build-static-qt.ps1 and a fresh build directory.")
@@ -23,37 +21,22 @@ set(licenses "${notices}/GPL-3.0.txt" "${notices}/LGPL-3.0.txt" "${notices}/Qt-N
 set(lucide "${CMAKE_CURRENT_SOURCE_DIR}/native/licenses/lucide.txt")
 set(export_notice "${EXPORT_DIR}/licenses.txt")
 
-function(embed_edition target edition)
-  set(dir "${CMAKE_CURRENT_BINARY_DIR}/bundle-${edition}")
-  set(stage "${dir}/stage")
-  set(inputs "${CORE_PATH}" "${geo}/Country.mmdb" "${geo}/geosite.dat")
-  if(edition STREQUAL "lite")
-    set(options --lite)
-    target_compile_definitions(${target} PRIVATE MAOLINK_LITE)
-  else()
-    list(APPEND inputs "${SING_PATH}")
-    list(APPEND licenses "${notices}/sing-box.txt")
-  endif()
-  add_custom_command(OUTPUT "${dir}/standalone.rc" "${dir}/standalone_data.hpp"
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${stage}/core" "${stage}/licenses"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:MaoLinkService>" "${stage}/"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${inputs} "${stage}/core/"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${licenses} "${stage}/licenses/"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${lucide}" "${stage}/licenses/lucide.txt"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${export_notice}" "${stage}/licenses/native-export.txt"
-    COMMAND EmbedNative "${stage}" "${dir}" ${options}
-    DEPENDS EmbedNative MaoLinkService ${inputs} ${licenses} "${lucide}" "${export_notice}"
-    VERBATIM)
-  target_include_directories(${target} PRIVATE "${dir}")
-  target_sources(${target} PRIVATE native/standalone.cpp "${dir}/standalone.rc" "${dir}/standalone_data.hpp")
-  target_link_libraries(${target} PRIVATE cabinet)
-  qt_import_plugins(${target} NO_DEFAULT INCLUDE Qt6::QWindowsIntegrationPlugin)
-  set_target_properties(${target} PROPERTIES OUTPUT_NAME MaoLink
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${edition}")
-endfunction()
-
-add_executable(MaoLinkLite WIN32 ${APP_SOURCES})
-target_link_libraries(MaoLinkLite PRIVATE desktop)
-embed_edition(MaoLink full)
-embed_edition(MaoLinkLite lite)
-add_custom_target(Standalone DEPENDS MaoLink MaoLinkLite)
+set(dir "${CMAKE_CURRENT_BINARY_DIR}/bundle-mihomo")
+set(stage "${dir}/stage")
+set(inputs "${CORE_PATH}" "${geo}/Country.mmdb" "${geo}/geosite.dat")
+add_custom_command(OUTPUT "${dir}/standalone.rc" "${dir}/standalone_data.hpp"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${stage}/core" "${stage}/licenses"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:MaoLinkService>" "${stage}/"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different ${inputs} "${stage}/core/"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different ${licenses} "${stage}/licenses/"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${lucide}" "${stage}/licenses/lucide.txt"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${export_notice}" "${stage}/licenses/native-export.txt"
+  COMMAND EmbedNative "${stage}" "${dir}"
+  DEPENDS EmbedNative MaoLinkService ${inputs} ${licenses} "${lucide}" "${export_notice}"
+  VERBATIM)
+target_include_directories(MaoLink PRIVATE "${dir}")
+target_sources(MaoLink PRIVATE native/standalone.cpp "${dir}/standalone.rc" "${dir}/standalone_data.hpp")
+target_link_libraries(MaoLink PRIVATE cabinet)
+qt_import_plugins(MaoLink NO_DEFAULT INCLUDE Qt6::QWindowsIntegrationPlugin)
+set_target_properties(MaoLink PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/standalone")
+add_custom_target(Standalone DEPENDS MaoLink)

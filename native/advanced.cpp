@@ -1,6 +1,6 @@
 #include "window.hpp"
 #include "service_mode.hpp"
-#include "package.hpp"
+#include "groups.hpp"
 using namespace ui;
 
 namespace {
@@ -17,21 +17,17 @@ QVBoxLayout* section(QVBoxLayout* parent) {
 ml::CoreImage Window::chosenCore() const {
     if (!network && ml::serviceMode::enabled())
         return {};
-    if (ml::package::hasSingBox && runtime.sing)
-        return {QString::fromLatin1(ml::singBoxVersion), {}, {}};
     return installed;
 }
 QString Window::coreName() const {
     const auto version = running ? activeCore : chosenCore().version();
-    return version.startsWith("sing-box") ? version : "Mihomo " + version;
+    return "Mihomo " + version;
 }
 void Window::loadRuntime() {
     try {
         runtime = ml::RuntimeOptions::from(local::read(optionsPath()));
-        if (!ml::package::hasSingBox)
-            runtime.sing = false; // Leave the full edition's saved choice intact on startup.
     } catch (...) {
-        log("无法读取内核与网络设置，已使用默认值", Level::Warning);
+        log("无法读取网络设置，已使用默认值", Level::Warning);
     }
 }
 bool Window::storeRuntime(const ml::RuntimeOptions& next) {
@@ -52,63 +48,92 @@ bool Window::storeRuntime(const ml::RuntimeOptions& next) {
 
 void Window::advanced(QVBoxLayout* body) {
     auto* run = section(body);
-    run->addWidget(label("运行模式", "h3"));
-    run->addWidget(ui::serviceModeControls([this] { return running || busy; }, bool(network)));
-    run->addWidget(label("服务模式使用内置 Mihomo。切回用户模式后，恢复下方保存的内核选择。", "muted", true));
+    run->addWidget(ui::serviceModeControls(
+        [this] { return busy || connected(); }, bool(network),
+        [this](Done proceed) {
+            if (!running) {
+                proceed();
+                return;
+            }
+            if (confirm(this, "停止预热内核", "切换运行模式需要停止预热内核。正在使用本地端口的应用会断开，继续吗？"))
+                disconnectCore([this, proceed] {
+                    QPointer<QWidget> former = content;
+                    proceed();
+                    // A successful selection already refreshed the window. An asynchronous
+                    // install still needs to clear the old warm-up status and stop button.
+                    if (page == Settings && former == content)
+                        render(Settings);
+                }, StopReason::Restart);
+        },
+        [this](bool removed, const QString& message) {
+            if (removed)
+                recordGuard(false);
+            else if (!running && !busy)
+                reconcileGuard();
+            if (page == Settings && !busy)
+                render(Settings);
+            if (!message.isEmpty())
+                notify(message);
+        },
+        [this] { return guardPending; }));
     auto* protection = section(body);
     auto* protectionRow = row();
     protection->addLayout(protectionRow);
-    protectionRow->addWidget(titleBlock("Shield", "允许直连回退", "默认关闭，代理故障时保持系统级断网保护"), 1);
+    protectionRow->addWidget(titleBlock("Shield", "允许直连回退",
+        connected() ? "请先断开连接再修改" : "开启后按常规路由转发，代理异常时可能暴露本机公网 IP"), 1);
     auto* fallback = optionSwitch("允许直连回退", "allowDirectFallback", runtime.allowDirectFallback, {});
     protectionRow->addWidget(fallback);
-    protection->addWidget(label("关闭时，连接需要内置 Mihomo 服务并使用全局代理。网络保护在内核或程序崩溃时仍生效；"
-                                "主动断开或退出可解除保护。开启后恢复常规路由和故障处理，可能暴露本地公网 IP。",
-                                "tip", true));
-    auto* unlock = button("解除网络保护", [this] {
-        if (busy || connected() || network ||
-            !confirm(this, "解除网络保护", "解除后 Windows 可直接访问网络，可能暴露本地公网 IP。继续吗？"))
-            return;
-        guardPending = true;
-        disconnectCore();
-    }, "subtle", "Shield", "releaseNetworkGuard");
-    unlock->setEnabled(!connected() && !network);
-    protection->addWidget(unlock);
     fallback->setEnabled(!connected());
-    auto* panel = section(body);
-    auto* head = row();
-    panel->addLayout(head);
-    head->addWidget(titleBlock("Cpu", "用户模式内核", "该选项仅在用户模式下生效"), 1);
-    auto* core = new QComboBox;
-    core->setObjectName("coreChoice");
-    core->setAccessibleName("用户模式内核");
-    core->addItem("Mihomo  " + installed.version());
-    if (ml::package::hasSingBox)
-        core->addItem(QString::fromLatin1(ml::singBoxVersion));
-    else
-        core->setEnabled(false);
-    core->setCurrentIndex(ml::package::hasSingBox && runtime.sing ? 1 : 0);
-    core->setMinimumWidth(188);
-    head->addWidget(core);
-    auto* note = label("", "tip", true);
-    panel->addWidget(note);
-    auto refresh = [core, note] {
-        if (!ml::package::hasSingBox) {
-            note->setText("精简版内置 Mihomo，支持 TUN、地理规则和订阅导入导出。运行 sing-box 请使用完整版。");
+    connect(fallback, &QPushButton::clicked, fallback, [this, fallback](bool on) {
+        fallback->setChecked(runtime.allowDirectFallback);
+        if (busy || connected() || ml::serviceMode::operationPending()) {
+            notify("请先断开连接并等待服务操作完成");
             return;
         }
-        note->setText(
-            core->currentIndex()
-                ? "sing-box 支持系统代理、本地端口、手选组与常用分流。TUN、自动组、地理规则和规则集请使用 "
-                  "Mihomo。每栏 DNS 仅支持一个地址。"
-                : "Mihomo 支持 TUN、订阅自动组、地理规则与内嵌规则集。");
-    };
-    connect(core, &QComboBox::currentIndexChanged, note, refresh);
-    refresh();
-    panel->addWidget(rule());
+        if (on && guardPending) {
+            notify("请先解除现有网络保护，再允许直连回退");
+            return;
+        }
+        if (!on && explicitChoice && ml::directTarget(choice.toStdString())) {
+            notify("当前选中直连策略，请先选择一个代理节点");
+            return;
+        }
+        if (on && !confirm(this, "允许直连回退", "启用后取消系统断网保护，按原路由模式转发。流量可能直接访问网站并暴露公网 IP。继续吗？"))
+            return;
+        auto next = runtime;
+        next.allowDirectFallback = on;
+        if (!storeRuntime(next))
+            return;
+        render(Settings);
+        notify(on ? "已允许直连回退，恢复常规路由" : "已关闭直连回退，连接需要服务模式和全局代理");
+    });
+    if (!runtime.allowDirectFallback) {
+        const bool service = !network && ml::serviceMode::enabled();
+        protection->addWidget(label(service
+            ? "连接时使用全局代理。内核异常退出时仍阻止直连，主动断开或退出应用可解除保护。"
+            : "关闭回退时，连接需要上方的服务模式和全局代理。用户模式可用于预热和测速。",
+            service ? "tip" : "warning", true));
+    }
+    if (guardPending && !connected())
+        protection->addWidget(label(guardConfirmed ? "网络保护仍在生效" : "保护状态待核对，请启动匹配版本的服务。",
+                                    "warning", true));
+    auto* unlock = button("解除网络保护", [this] {
+        if (busy || connected() || !guardPending || network || ml::serviceMode::operationPending() ||
+            !confirm(this, "解除网络保护", "解除后 Windows 可直接访问网络，可能暴露本地公网 IP。继续吗？"))
+            return;
+        disconnectCore();
+    }, "subtle", "Shield", "releaseNetworkGuard");
+    unlock->setVisible(guardPending && !connected());
+    unlock->setEnabled(guardPending && !connected() && !network);
+    protection->addWidget(unlock);
+
+    auto* panel = section(body);
+    const NetworkDraft original{runtime.ipv6, runtime.dnsOverride, runtime.servers.join(", "), runtime.nodeServers.join(", ")};
+    const auto draft = networkDraft.value_or(original);
     auto* v6 = row();
     panel->addLayout(v6);
     v6->addWidget(titleBlock("Globe2", "IPv6", "允许内核解析 IPv6 地址，不更改 Windows 网卡设置"), 1);
-    auto* enable6 = optionSwitch("IPv6", "runtimeIPv6", runtime.ipv6, {});
+    auto* enable6 = optionSwitch("IPv6", "runtimeIPv6", draft.ipv6, {});
     v6->addWidget(enable6);
 
     auto* dns = section(body);
@@ -118,25 +143,39 @@ void Window::advanced(QVBoxLayout* body) {
     auto* fields = new QWidget;
     auto* form = column(fields, 7);
     auto* toggle =
-        optionSwitch("DNS 覆写", "runtimeDNS", runtime.dnsOverride, [fields](bool on) { fields->setVisible(on); });
+        optionSwitch("DNS 覆写", "runtimeDNS", draft.dns, [fields](bool on) { fields->setVisible(on); });
     bar->addWidget(toggle);
-    auto add = [&](const QString& title, const QString& name, const QStringList& initial, const QString& hint) {
+    auto add = [&](const QString& title, const QString& name, const QString& initial, const QString& hint) {
         form->addWidget(label(title, "strong"));
-        auto* edit = input(hint, {}, initial.join(", "));
+        auto* edit = input(hint, {}, initial);
         edit->setMaxLength(4096);
         edit->setObjectName(name);
         edit->setAccessibleName(title);
         form->addWidget(edit);
         return edit;
     };
-    auto* resolvers = add("常规 DNS", "dnsServers", runtime.servers, "https://dns.alidns.com/dns-query");
+    auto* resolvers = add("常规 DNS", "dnsServers", draft.servers, "https://dns.alidns.com/dns-query");
     auto* node =
-        add("节点域名 DNS（可选）", "dnsNodes", runtime.nodeServers, "留空沿用账号专用解析或使用常规 DNS");
+        add("节点域名 DNS（可选）", "dnsNodes", draft.nodes, "留空沿用账号专用解析或使用常规 DNS");
     form->addWidget(label("支持 IP、system、HTTPS 和 TLS。Mihomo 每栏最多 8 个地址，用逗号分隔。"
-                          "sing-box 每栏限 1 个。系统 DNS 负责解析加密 DNS 的服务器名。",
+                          "系统 DNS 负责解析加密 DNS 的服务器名。",
                           "muted", true));
+    if (!runtime.allowDirectFallback)
+        form->addWidget(label("严格保护通过代理解析目标域名。常规 DNS 仅在允许直连回退时生效。", "tip", true));
     dns->addWidget(fields);
-    fields->setVisible(runtime.dnsOverride);
+    fields->setVisible(draft.dns);
+    auto remember = [=, this] {
+        NetworkDraft current{enable6->isChecked(), toggle->isChecked(), resolvers->text(), node->text()};
+        if (current.ipv6 == original.ipv6 && current.dns == original.dns &&
+            current.servers == original.servers && current.nodes == original.nodes)
+            networkDraft.reset();
+        else
+            networkDraft = current;
+    };
+    for (auto* box : {enable6, toggle})
+        connect(box, &QPushButton::clicked, fields, remember);
+    for (auto* edit : {resolvers, node})
+        connect(edit, &QLineEdit::textChanged, fields, remember);
     panel->parentWidget()->setEnabled(!connected());
     dns->parentWidget()->setEnabled(!connected());
     auto* actions = row();
@@ -146,24 +185,15 @@ void Window::advanced(QVBoxLayout* body) {
                                          : "保存后下次启动内核时生效",
                              "muted", true),
                        1);
-    actions->addWidget(button("撤销修改", [this] { render(Advanced); }, "text", {}, "undoNetwork"));
+    actions->addWidget(button("撤销修改", [this] { networkDraft.reset(); render(Settings); }, "text", {}, "undoNetwork"));
     auto* apply = button(
-        "保存设置",
+        "保存 DNS 与 IPv6",
         [=, this] {
             if (busy || connected())
                 return;
             auto next = runtime;
-            next.sing = core->currentIndex() == 1;
             next.ipv6 = enable6->isChecked();
             next.dnsOverride = toggle->isChecked();
-            next.allowDirectFallback = fallback->isChecked();
-            if (next.allowDirectFallback && !runtime.allowDirectFallback &&
-                !confirm(this, "允许直连回退", "代理或内核异常时，本机流量可能直接访问网站并暴露公网 IP。继续吗？"))
-                return;
-            if (next.allowDirectFallback && guardPending) {
-                notify("请先主动解除现有网络保护，再保存直连回退设置");
-                return;
-            }
             try {
                 if (next.dnsOverride) {
                     next.servers = ml::parseResolvers(resolvers->text());
@@ -178,16 +208,6 @@ void Window::advanced(QVBoxLayout* body) {
                 notify("请等待服务操作完成后再保存");
                 return;
             }
-            const bool service = !network && ml::serviceMode::enabled();
-            if (!service && next.sing && next.dnsOverride &&
-                (next.servers.size() > 1 || next.nodeServers.size() > 1)) {
-                notify("使用 sing-box 时每栏请仅填写一个 DNS 地址");
-                return;
-            }
-            if (!service && next.sing && route == "tun") {
-                notify("sing-box 不支持 TUN，请先在连接概览选择系统代理或仅本地端口");
-                return;
-            }
             if (next == runtime) {
                 notify("设置没有变化");
                 return;
@@ -198,13 +218,14 @@ void Window::advanced(QVBoxLayout* body) {
             auto commit = [this, next] {
                 if (!storeRuntime(next))
                     return;
+                networkDraft.reset();
                 delays.clear();
                 autoInfo.clear();
-                log("已保存内核与网络设置");
+                log("已保存 DNS 与 IPv6 设置");
                 if (running)
-                    disconnectCore([this] { launch(false); });
+                    disconnectCore([this] { launch(false); }, StopReason::Restart);
                 else {
-                    render(Advanced);
+                    render(Settings);
                     notify("网络设置已保存，下次启动内核生效");
                 }
             };
@@ -212,9 +233,7 @@ void Window::advanced(QVBoxLayout* body) {
                 commit();
                 return;
             }
-            auto image = service     ? ml::CoreImage{}
-                         : next.sing ? ml::CoreImage{QString::fromLatin1(ml::singBoxVersion), {}, {}}
-                                     : installed;
+            const auto image = chosenCore();
             task(
                 [this, next, image, commit] {
                     ml::Engine verifier;
@@ -230,5 +249,4 @@ void Window::advanced(QVBoxLayout* body) {
         "primary", "Check", "saveNetwork");
     apply->setEnabled(!connected());
     actions->addWidget(apply);
-    coreControls(section(body));
 }

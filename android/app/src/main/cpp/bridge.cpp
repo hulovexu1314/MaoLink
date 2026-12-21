@@ -160,7 +160,7 @@ Json runtime(Json config, const Json& options) {
     // Resolve the initial selection before the listener accepts any traffic.
     const auto choice = options.value("choice", "");
     const bool protectedConnection = options.value("protectedConnection", false);
-    if (protectedConnection && (choice == "DIRECT" || choice == "COMPATIBLE" || choice == "PASS" || choice == "PASS-RULE"))
+    if (protectedConnection && ml::directTarget(choice))
         throw std::runtime_error("严格防泄漏需要选择真实代理节点或代理组");
     for (auto& group : config.at("proxy-groups")) {
         if (group.at("name") != groupName || choice.empty())

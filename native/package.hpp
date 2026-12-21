@@ -6,10 +6,8 @@
 namespace ml::package {
 #ifdef MAOLINK_STANDALONE
 inline QString componentRoot;
-inline bool hasSingBox = true;
 inline QString root() { return componentRoot; }
 #else
-inline constexpr bool hasSingBox = true;
 inline QString root() { return QCoreApplication::applicationDirPath(); }
 #endif
 } // namespace ml::package

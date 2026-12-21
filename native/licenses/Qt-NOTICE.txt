@@ -4,8 +4,8 @@ Qt 6.8.3
 Copyright (C) The Qt Company Ltd. and other contributors.
 
 MaoLink uses Qt Core, Gui, Widgets, SVG, Concurrent and the Windows platform
-plugin. The portable ZIP uses shared libraries. The standalone Full and Lite
-executables link these Qt modules and the Windows platform plugin statically.
+plugin. The portable ZIP uses shared libraries. The standalone executable
+links these Qt modules and the Windows platform plugin statically.
 These Qt components are distributed under GNU LGPL version 3. Read LGPL-3.0.txt
 together with GPL-3.0.txt. Qt-Attributions.txt lists third-party components
 from the corresponding Qt SDK SPDX reports.
@@ -20,8 +20,8 @@ Use build-static-qt.ps1 for the configuration and build flags. To relink the
 desktop program with a modified static Qt 6.8.3 SDK, use the MaoLink source
 tree and run build-standalone.ps1 -QtPrefix <path-to-compatible-SDK> from a
 clean build directory. Supply the matching source and build materials when
-redistributing the static editions. The same permission to modify and debug
-Qt applies to these editions.
+redistributing the static build. The same permission to modify and debug
+Qt applies to the standalone executable.
 
 https://download.qt.io/archive/qt/6.8/6.8.3/submodules/qtbase-everywhere-src-6.8.3.tar.xz
 https://download.qt.io/archive/qt/6.8/6.8.3/submodules/qtsvg-everywhere-src-6.8.3.tar.xz
@@ -47,5 +47,7 @@ Other dependencies
 
 The notices for nlohmann/json and yaml-cpp are in native-export.txt.
 The Lucide and Feather icon notices are in lucide.txt.
-The accompanying Microsoft Visual C++ runtime DLLs are from the x64 release
-redistributable included with Visual Studio. Copyright Microsoft Corporation.
+The flag-icons notice is in flag-icons.txt.
+The Microsoft Visual C++ runtime DLLs in the portable ZIP are from the x64
+release redistributable included with Visual Studio. Copyright Microsoft
+Corporation.

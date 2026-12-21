@@ -119,9 +119,9 @@ void Window::shell() {
     QString title;
     for (const auto& item : QList<Nav>{{Home, "连接概览", "LayoutDashboard", "home"},
                                        {Nodes, "节点选择", "Network", "nodes"},
-                                       {Connections, "实时连接", "Activity", "connections"},
-                                       {Profile, "订阅", "Cloud", "profile"},
-                                       {Settings, "设置", "Settings", "settings"}}) {
+                                       {Profile, "订阅管理", "Cloud", "profile"},
+                                       {Logs, "运行日志", "ScrollText", "logs"},
+                                       {Settings, "设置管理", "Settings", "settings"}}) {
         if (page == item.key)
             title = item.title;
         auto link = button("", [this, item] { navigate(item.key); },
@@ -214,12 +214,12 @@ void Window::shell() {
     if (page == Home)
         head->addWidget(
             button("网站测试与 IP", [this] { navigate(NetworkTools); }, "text", "Globe2", "homeNetwork"));
-    if (page == About)
-        head->addWidget(label("v" + QCoreApplication::applicationVersion(), "chip"));
-    else if (page != Profile)
-        head->addWidget(label(running ? "●  开源内核已就绪" : "●  内核已停止", running ? "ok" : "chip"));
-    if (page != About && page != Profile && running && !connected())
+    if (page != Profile)
+        head->addWidget(label(running ? "●  内核已就绪" : "●  内核已停止", running ? "ok" : "chip"));
+    if (page != Profile && running && !connected())
         head->addWidget(button("停止内核", [this] { disconnectCore(); }, "text", "Square", "stopCore"));
+    if (page == Settings && connected())
+        head->addWidget(button("断开连接", [this] { disconnectCore(); }, "text", "Square", "disconnectSettings"));
     if (page != Settings)
         body->addSpacing(1);
     if ((page == Home || page == Nodes) && !information.isEmpty())
@@ -239,15 +239,6 @@ void Window::shell() {
     case Profile:
         profile(body);
         break;
-    case NetworkTools:
-    case Advanced:
-    case CustomRules:
-    case Landing:
-    case Traffic:
-    case ProxyConfig:
-    case About:
-        settingsDetail(body);
-        break;
     case Devices:
     case Service:
         // render() checks the active provider's capabilities before opening these pages.
@@ -262,8 +253,7 @@ void Window::shell() {
     default:
         break;
     }
-    if (page == Logs || page == Connections || page == Traffic || page == CustomRules || page == Landing ||
-        page == NetworkTools)
+    if (page == Logs || page == Connections)
         body->setStretch(body->count() - 1, 1);
     else
         body->addStretch(page == Home ? 0 : 1);
@@ -373,10 +363,10 @@ void Window::home(QVBoxLayout* body, QWidget* viewport) {
                         : automatic ? "订阅自动选择 · "
                                     : "手动选择 · ") +
                            groupName + (policy.at("landingEnabled") == true ? "   ·   落地代理" : "") +
-                           (mode == "rule" && policy.at("rulesEnabled") == true ? "   ·   自定义规则" : "")
+                           (effectiveMode() == "rule" && policy.at("rulesEnabled") == true ? "   ·   自定义规则" : "")
                      : "同步配置后可选择节点",
              false, types.contains(shown) ? nodeFlag(shown) : QPixmap{});
-    if (connected() && mode != "direct" && types.contains(shown)) {
+    if (connected() && effectiveMode() != "direct" && types.contains(shown)) {
         overviewDelay = label("测速中", "chip");
         overviewDelay->setObjectName("overviewDelay");
         overviewDelay->setToolTip("当前节点 HTTPS 延迟，每 30 秒复测");
@@ -395,13 +385,15 @@ void Window::home(QVBoxLayout* body, QWidget* viewport) {
     auto options = card(controls);
     controls->setStretch(controls->count() - 2, 1);
     controls->setStretch(controls->count() - 1, 2);
-    int m = int(modes.indexOf(mode)), r = int(routes.indexOf(route));
+    int m = int(modes.indexOf(effectiveMode())), r = int(routes.indexOf(route));
     auto item = line(options, "Waypoints", "路由模式",
+                     !runtime.allowDirectFallback ? QString("严格保护使用全局代理，允许直连回退后可切换") :
                      QStringList{simple ? "单组转发，使用所选节点" : "按照配置中的分流规则转发",
                                  "所有流量使用所选代理组", "所有流量直接连接"}
                          .value(m));
     auto modeBox = segments({"规则", "全局", "直连"}, m, [this](int i) { selectMode(modes[i]); });
     modeBox->setObjectName("mode");
+    modeBox->setEnabled(runtime.allowDirectFallback);
     modeBox->setFixedWidth(280);
     item->setAlignment(item->itemAt(0)->widget(), Qt::AlignVCenter);
     item->addWidget(modeBox, 0, Qt::AlignVCenter);
@@ -409,8 +401,7 @@ void Window::home(QVBoxLayout* body, QWidget* viewport) {
     auto path = line(options, "Cable", "连接方式",
                      connected() ? "断开后可切换连接方式"
                                  : QStringList{"点击连接后接管 Windows 系统代理",
-                                               chosenCore().singBox() ? "请改选系统代理或本地端口"
-                                                                      : "虚拟网卡需服务模式或管理员权限",
+                                               "虚拟网卡需服务模式或管理员权限",
                                                "仅提供 HTTP 和 SOCKS5 端口"}
                                        .value(r));
     auto routeBox = segments(routeLabels, r, [this](int i) {
@@ -423,13 +414,6 @@ void Window::home(QVBoxLayout* body, QWidget* viewport) {
     routeBox->setObjectName("route");
     routeBox->setFixedWidth(modeBox->width());
     routeBox->setEnabled(!connected());
-    if (chosenCore().singBox()) {
-        auto* tunButton = routeBox->findChildren<QPushButton*>().value(1);
-        if (tunButton) {
-            tunButton->setEnabled(false);
-            tunButton->setToolTip("TUN 需要 Mihomo");
-        }
-    }
     if (connected())
         routeBox->setToolTip("已连接，断开后可更换连接方式");
     path->setAlignment(path->itemAt(0)->widget(), Qt::AlignVCenter);
@@ -534,7 +518,6 @@ void Window::nodes(QVBoxLayout* body) {
     autoLabel = label(remaining                ? "正在测速…"
                       : !autoInfo.isEmpty()    ? autoInfo
                       : autoOn                 ? "智能优选已开启"
-                      : chosenCore().singBox() ? "sing-box · 内核测速"
                       : unifiedDelay           ? "统一延迟 · HTTPS 复测"
                                                : "完整耗时 · HTTPS 首次请求",
                       "muted", true);
@@ -623,8 +606,7 @@ void Window::nodes(QVBoxLayout* body) {
     toolbar->addWidget(pingButton);
     pingButton->setEnabled(ready() && !remaining && !candidates({}).isEmpty());
     pingButton->setToolTip(QString("通过节点访问 gstatic，%1，%2 路并发，显示内核原值（毫秒）")
-                               .arg(chosenCore().singBox() ? "sing-box 测速"
-                                    : unifiedDelay         ? "优先计第二次 HTTPS 请求"
+                               .arg(unifiedDelay         ? "优先计第二次 HTTPS 请求"
                                                            : "包括建连及 TLS 握手")
                                .arg(probeLimit));
     if (!ready())
@@ -964,7 +946,7 @@ void Window::subscriptionDetails(QVBoxLayout* body) {
     rowInfo->addWidget(source, 1);
     rowInfo->addWidget(label("→    " + coreName() + " x64", "strong"));
     rowInfo->addStretch();
-    rowInfo->addWidget(label(ready() ? running ? "开源内核独立运行" : "标准配置已就绪" : "缺少标准参数",
+    rowInfo->addWidget(label(ready() ? running ? "内核独立运行" : "标准配置已就绪" : "缺少标准参数",
                              ready() ? "ok" : "chip"));
     details(diag, {{"可转换节点", QString::number(data.files.count)},
                    {"跳过", QString::number(data.skipped)},
@@ -985,9 +967,9 @@ void Window::subscriptionDetails(QVBoxLayout* body) {
                           "muted", true));
 }
 void Window::selectMode(const QString& value) {
-    if (busy || ending || value == mode || !modes.contains(value))
+    if (busy || ending || value == effectiveMode() || !modes.contains(value))
         return;
-    if (connected() && guardPending && value != "global") {
+    if (!runtime.allowDirectFallback && value != "global") {
         notify("严格防泄漏使用全局代理。允许直连回退后才可使用直连或分流模式");
         if (page == Home)
             render(Home);
@@ -996,7 +978,7 @@ void Window::selectMode(const QString& value) {
     auto apply = [this, value] {
         mode = value;
         save();
-        if (page == Home || page == CustomRules)
+        if (page == Home || page == Settings)
             render(page);
     };
     if (!running)
@@ -1195,13 +1177,13 @@ void Window::applicationOptions(QVBoxLayout* body) {
 void Window::proxySettings(QVBoxLayout* body) {
     auto panel = card(body);
     auto listener =
-        line(panel, "Router", "本地代理地址", connected() ? "断开连接后可修改端口" : "HTTP 和 SOCKS5 共用端口");
+        line(panel, "Router", "本地代理入口", connected() ? "本机应用连接此地址，断开后可修改端口" : "本机应用使用此地址接入 HTTP 或 SOCKS5 代理");
     auto spin = new QSpinBox;
     spin->setButtonSymbols(QAbstractSpinBox::NoButtons);
     spin->setLocale(QLocale::c());
     spin->setRange(1024, 65535);
     spin->setPrefix(localPrefix);
-    spin->setValue(port);
+    spin->setValue(portDraft.value_or(port));
     spin->setFixedWidth(164);
     spin->setObjectName("port");
     spin->setAccessibleName("本地代理端口");
@@ -1219,8 +1201,9 @@ void Window::proxySettings(QVBoxLayout* body) {
                 port = previous;
                 return;
             }
+            portDraft.reset();
             if (running)
-                disconnectCore([this] { launch(false); });
+                disconnectCore([this] { launch(false); }, StopReason::Restart);
             else {
                 render(page);
                 notify("端口已保存");
@@ -1249,8 +1232,7 @@ void Window::proxySettings(QVBoxLayout* body) {
     panel->addWidget(terminal);
     auto measures = card(body);
     auto delayRow = line(measures, "Timer", "节点测速",
-                         chosenCore().singBox() ? "使用 sing-box 内核测速，下列方式仅适用于 Mihomo"
-                         : connected()          ? "断开连接后可修改测速方式"
+                         connected()          ? "断开连接后可修改测速方式"
                                                 : "统一延迟优先计第二次请求，完整耗时含建连和握手");
     auto method = segments({"统一延迟", "完整耗时"}, unifiedDelay ? 0 : 1, [this](int i) {
         if (connected() || busy || unifiedDelay == (i == 0))
@@ -1260,10 +1242,10 @@ void Window::proxySettings(QVBoxLayout* body) {
         autoInfo.clear();
         save();
         if (running)
-            disconnectCore([this] { launch(false); });
+            disconnectCore([this] { launch(false); }, StopReason::Restart);
     });
     method->setObjectName("delayMode");
-    method->setEnabled(!connected() && !chosenCore().singBox());
+    method->setEnabled(!connected());
     method->setFixedWidth(238);
     delayRow->addWidget(method);
     measures->addWidget(rule());
@@ -1279,11 +1261,15 @@ void Window::proxySettings(QVBoxLayout* body) {
     // Commands and copy always refer to the saved listener, never an uncommitted port.
     auto update = [this, spin, setPort, copy, terminal, method] {
         const bool saved = spin->text() == localPrefix + QString::number(port);
+        if (saved)
+            portDraft.reset();
+        else
+            portDraft = spin->value();
         setPort->setEnabled(!saved && !connected() && spin->hasAcceptableInput());
         copy->setEnabled(saved);
         copy->setToolTip(saved ? localPrefix + QString::number(port) : "请先保存端口");
         terminal->setEnabled(saved);
-        method->setEnabled(!connected() && !chosenCore().singBox() && (saved || !running));
+        method->setEnabled(!connected() && (saved || !running));
     };
     connect(spin, &QSpinBox::valueChanged, spin, update);
     connect(spin, &QSpinBox::editingFinished, spin, update);

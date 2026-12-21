@@ -32,8 +32,6 @@ using std::string;
 using std::wstring;
 namespace fs = std::filesystem;
 
-constexpr auto coreFile = L"mihomo-windows-amd64-compatible-v1.19.35.exe";
-constexpr auto coreDigest = "c9fd94ddd922bbf0151d046f3b3db4f4be02da9f8bfc32cf288acde0cd507f27";
 constexpr size_t maxConfig = 12 * 1024 * 1024;
 
 struct Close {
@@ -75,20 +73,15 @@ string randomId() {
 struct VerifiedCore {
     fs::path path, resources;
     Handle image;
-    bool sing = false, trustedForService = false;
+    const bool trustedForService;
 
-    explicit VerifiedCore(const CoreImage& build) {
-        sing = build.singBox();
-        trustedForService = !sing && build.bundled();
+    explicit VerifiedCore(const CoreImage& build)
+        : trustedForService(std::is_same_v<CoreBackend, MihomoBackend> && build.bundled()) {
         const auto root = ml::package::root();
         require(!root.isEmpty(), "无法获取 MaoLink 组件路径");
         resources = fs::path(root.toStdWString()) / L"core";
-        path = sing              ? resources / L"sing-box.exe"
-               : build.bundled() ? resources / coreFile
-                                 : fs::path(build.file.toStdWString());
-        const string expected = sing              ? ml::singBoxDigest
-                                : build.bundled() ? coreDigest
-                                                  : build.digest.toStdString();
+        path = build.bundled() ? resources / CoreBackend::executable : fs::path(build.file.toStdWString());
+        const string expected = build.bundled() ? CoreBackend::digest : build.digest.toStdString();
         image.reset(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                                 FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
         BY_HANDLE_FILE_INFORMATION info{};
@@ -131,6 +124,8 @@ wstring environment() {
     return result;
 }
 
+enum class LaunchMode { Validate, User, Service, ProtectedService };
+
 class Process {
     fs::path dir;
     Handle job, child;
@@ -161,12 +156,14 @@ class Process {
             WaitForSingleObject(child.get(), 3000);
         }
     }
-    void launch(const VerifiedCore& core, const wstring& testHome, const string& config, bool checkOnly,
-                Geography geo = {}, const Json* routed = nullptr, bool guarded = false) {
-        // Validation and isolated tests always run with the caller's token.
-        if (!checkOnly && testHome.empty() && serviceMode::enabled()) {
-            require(core.trustedForService, "服务模式仅支持内置 Mihomo，请选择用户模式或切换到内置内核");
-            remote = serviceMode::launch(config, guarded);
+    void launch(const VerifiedCore& core, const wstring& testHome, const string& config, LaunchMode mode,
+                Geography geo = {}, const Json* routed = nullptr) {
+        // Validation always runs with the caller's token. A guarded start can only
+        // request a service lease, even if the mode changes during validation.
+        const bool checkOnly = mode == LaunchMode::Validate;
+        if (mode == LaunchMode::Service || mode == LaunchMode::ProtectedService) {
+            require(testHome.empty() && core.trustedForService, "服务模式仅支持内置 Mihomo");
+            remote = serviceMode::launch(config, mode == LaunchMode::ProtectedService);
             return;
         }
         PWSTR local = nullptr;
@@ -237,11 +234,7 @@ class Process {
         si.StartupInfo.hStdOutput = si.StartupInfo.hStdError = sink.get();
         si.lpAttributeList = list;
         PROCESS_INFORMATION process{};
-        wstring cmd = L"\"" + core.path.wstring() + L"\" -d . -f -";
-        if (core.sing)
-            cmd = L"\"" + core.path.wstring() + (checkOnly ? L"\" check -c stdin" : L"\" run -c stdin");
-        else if (checkOnly)
-            cmd += L" -t";
+        wstring cmd = L"\"" + core.path.wstring() + L"\"" + CoreBackend::arguments(checkOnly);
         auto env = environment();
         require(CreateProcessW(core.path.c_str(), cmd.data(), nullptr, nullptr, TRUE,
                                CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
@@ -302,8 +295,7 @@ class Process {
             require(GetExitCodeProcess(child.get(), &code) != 0, "无法获取内核自检结果");
             if (report)
                 checkRoutingReport(*routed, messages, code != 0);
-            require(code == 0, core.sing ? "sing-box 配置自检未通过，请检查节点和 DNS 或使用 Mihomo"
-                                         : "mihomo 配置自检未通过，请检查节点参数");
+            require(code == 0, "Mihomo 配置自检未通过，请检查节点参数");
         }
     }
 };
@@ -313,17 +305,15 @@ bool validSegment(const string& name) {
     return !name.empty() && name != "." && name != "..";
 }
 
-Json standard(const string& yaml, string* box = nullptr) {
+Json standard(const string& yaml) {
     constexpr auto error = "需要由 MaoLink 生成的标准节点配置";
     require(!yaml.empty() && yaml.size() <= maxConfig, error);
     auto data = Json::parse(yaml, nullptr, false);
     require(data.is_object() && data.contains("proxies"), error);
     // The exporter enforces positive lists of protocols and nested options. A raw
     // subscription must never be allowed to supply its own listeners or filesystem paths.
-    auto files = mx::runtimeFiles(data.at("proxies"), box != nullptr);
+    const auto files = mx::runtimeFiles(data.at("proxies"), false);
     require(files.yaml == yaml, error);
-    if (box)
-        *box = std::move(files.singbox);
     for (const auto& node : data.at("proxies"))
         require(validSegment(node.at("name").get_ref<const string&>()), "节点名称不能是 . 或 ..");
     return data;
@@ -439,7 +429,7 @@ struct Engine::Session {
     std::unordered_set<string> names;
     Json groupTemplate;
     std::set<string> excluded;
-    bool tunPrepared = false, tunRequested = false, sing = false, guarded = false;
+    bool tunPrepared = false, tunRequested = false, guarded = false;
     std::mutex statsLock;
     std::shared_ptr<const Json> connectionsCache;
     ULONGLONG cacheTime = 0;
@@ -566,8 +556,8 @@ void Engine::setCore(const CoreImage& image) {
 }
 void Engine::check(const string& yaml) const {
     std::lock_guard guard(controls_);
-    standard(yaml);
-    Process().launch(VerifiedCore(image_.singBox() ? CoreImage{} : image_), testHome_, yaml, true);
+    const auto config = standard(yaml);
+    Process().launch(VerifiedCore(image_), testHome_, CoreBackend::configuration(config), LaunchMode::Validate);
 }
 
 void Engine::start(const string& yaml, int port, const string& mode, bool tun, const Json& overlay,
@@ -577,15 +567,12 @@ void Engine::start(const string& yaml, int port, const string& mode, bool tun, c
     std::lock_guard guard(controls_);
     require(port >= 1024 && port <= 65535, "混合代理端口应在 1024 至 65535 之间");
     validateMode(mode);
-    string baseBox;
-    auto config = standard(yaml, image_.singBox() ? &baseBox : nullptr);
-    require(!tun || !image_.singBox(), "TUN 模式请使用 Mihomo，或切换为系统代理或仅本地端口");
+    const bool service = testHome_.empty() && serviceMode::enabled();
+    require(!protectNetwork || validateOnly || service, "严格防泄漏需要内置 Mihomo 服务模式");
+    auto config = standard(yaml);
     auto geo = routing(config, overlay);
     auto s = std::make_shared<Session>();
-    s->sing = image_.singBox();
     s->guarded = protectNetwork;
-    require(!protectNetwork || (validateOnly || (serviceMode::enabled() && !s->sing && testHome_.empty())),
-            "严格防泄漏需要内置 Mihomo 服务模式");
     auto& selectors = config.at("proxy-groups");
     const size_t publicCount = selectors.size();
     if (std::any_of(selectors.begin(), selectors.end(), [](const auto& g) { return g.at("type") != "select"; })) {
@@ -643,19 +630,22 @@ void Engine::start(const string& yaml, int port, const string& mode, bool tun, c
     opts.apply(config);
     if (protectNetwork)
         proxyOnly(config, s->order, s->current(), s->exits.landing);
-    if (protectNetwork || (serviceMode::enabled() && testHome_.empty() && !s->sing))
+    if (protectNetwork || service)
         serviceMode::checkPolicy(config);
-    const auto runtime =
-        s->sing ? makeSingBox(config, baseBox, s->order, s->current(), s->exits.via, s->exits.landing).dump()
-                : config.dump();
+    const auto runtime = CoreBackend::configuration(config);
     require(runtime.size() <= 2 * maxConfig, "订阅分流加载失败，展开后的配置过大");
-    Process().launch(core, testHome_, runtime, true, geo,
-                     s->sing || (overlay.empty() && policy.empty()) ? nullptr : &config);
+    Process().launch(core, testHome_, runtime, LaunchMode::Validate, geo,
+                     overlay.empty() && policy.empty() ? nullptr : &config);
     if (validateOnly)
         return;
+    require(!testHome_.empty() || (service == serviceMode::enabled() && !serviceMode::operationPending()),
+            "运行模式已变更，请稍后重试");
     stopLocked();
     availablePort(port);
-    s->proc.launch(core, testHome_, runtime, false, geo, nullptr, protectNetwork);
+    const auto launchMode = protectNetwork ? LaunchMode::ProtectedService
+                            : service      ? LaunchMode::Service
+                                           : LaunchMode::User;
+    s->proc.launch(core, testHome_, runtime, launchMode, geo);
     try {
         const auto until = GetTickCount64() + 12000;
         while (!ownsListeners(s->proc.pid(), port, s->controller)) {
@@ -663,13 +653,8 @@ void Engine::start(const string& yaml, int port, const string& mode, bool tun, c
             require(GetTickCount64() < until, "无法确认本机混合代理和控制端口，请检查端口占用");
             Sleep(75);
         }
-        auto cfg = s->request(L"/configs");
-        // sing-box's compatibility API returns zeroed listener metadata. The OS ownership
-        // check above still verifies both loopback listeners for both cores.
-        require(cfg.at("mode") == (protectNetwork ? "global" : mode) &&
-                    (s->sing || (cfg.at("mixed-port") == port && cfg.at("allow-lan") == false &&
-                                 cfg.at("bind-address") == "127.0.0.1" && cfg.at("tun").at("enable") == false)),
-                "内核监听设置与请求不符");
+        const auto cfg = s->request(L"/configs");
+        require(CoreBackend::matches(cfg, port, protectNetwork ? "global" : mode), "内核监听设置与请求不符");
         const auto liveProxies = s->request(L"/proxies");
         size_t groupIndex = 0;
         for (const auto& item : config.at("proxy-groups")) {
@@ -683,8 +668,7 @@ void Engine::start(const string& yaml, int port, const string& mode, bool tun, c
         }
         // A rule can itself name GLOBAL. Its default first entry may be DIRECT,
         // so keep it pinned to the active selector even outside global mode.
-        if (!s->sing)
-            s->choose("GLOBAL", s->exits.landing.empty() ? s->current() : s->exits.landing);
+        s->choose("GLOBAL", s->exits.landing.empty() ? s->current() : s->exits.landing);
         if (tun && !deferTun)
             s->enableTun();
         session_.store(s);
@@ -775,7 +759,7 @@ void Engine::setMode(const string& mode) {
     validateMode(mode);
     auto s = live();
     require(!s->guarded || mode == "global", "严格防泄漏连接使用全局代理模式");
-    if (mode == "global" && !s->sing)
+    if (mode == "global")
         s->choose("GLOBAL", s->exits.landing.empty() ? s->current() : s->exits.landing);
     s->request(L"/configs", L"PATCH", {{"mode", mode}});
     require(s->request(L"/configs").at("mode") == mode, "无法确认当前代理模式");

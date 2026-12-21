@@ -29,17 +29,15 @@ class Window final : public QWidget {
         Reset,
         Home,
         Nodes,
-        Connections,
         Profile,
+        Logs,
         Settings,
+        Connections,
         CustomRules,
         Landing,
         Traffic,
-        ProxyConfig,
-        About,
         Devices,
         Service,
-        Logs,
         NetworkTools,
         Advanced
     };
@@ -51,7 +49,11 @@ class Window final : public QWidget {
     QStringList names, terms, logs;
     ml::RuntimeOptions runtime;
     bool guardPending = false;
-    std::atomic_bool guardConfirmed{false};
+    bool developerOptions = false;
+    QString effectiveMode() const { return runtime.allowDirectFallback ? mode : QStringLiteral("global"); }
+    void reconcileGuard();
+    bool guardConfirmed = false;
+    void recordGuard(std::optional<bool> verified, bool requested = false);
     ml::CoreImage chosenCore() const;
     QString coreName() const;
     void advanced(QVBoxLayout* body);
@@ -77,7 +79,15 @@ class Window final : public QWidget {
     void selectMode(const QString& value);
     Json policy = ml::normalizePolicy({});
     ui::Traffic traffic;
-    QPointer<QWidget> policyPanel;
+    QPointer<QWidget> landingPanel, rulePanel;
+    struct NetworkDraft {
+        bool ipv6, dns;
+        QString servers, nodes;
+    };
+    std::optional<NetworkDraft> networkDraft;
+    std::optional<int> portDraft;
+    QString settingsAnchor;
+    bool hasEdits() const;
     bool terminalEnabled = false;
     int terminalShell = 0;
     QString closeBehavior = "tray";
@@ -127,10 +137,10 @@ class Window final : public QWidget {
     friend int main(int, char**);
     bool discardEdits();
     void navigate(Page next);
-    void settingsDetail(QVBoxLayout* body);
+    void aboutOptions(QVBoxLayout* body);
     static QString settingsTitle(Page page);
     void proxySettings(QVBoxLayout* body);
-    void savePolicy(Json value);
+    void savePolicy(Json value, bool landing);
     void testLanding();
     void launchTerminal(int shell);
     QMap<QString, QString> types;
@@ -247,7 +257,8 @@ class Window final : public QWidget {
     void exportFile(int which);
     void logout();
     void launch(bool connectNow, Done after = {}, bool confirmedTun = false, Json recovery = {});
-    void disconnectCore(Done after = {}, bool releaseProtection = true);
+    enum class StopReason { Disconnect, Restart, Failure };
+    void disconnectCore(Done after = {}, StopReason reason = StopReason::Disconnect);
     void selectNode(QString node, bool automatic = false);
     void setAuto(bool enabled, QString text, bool run);
     void compareDelay(const QString& node);

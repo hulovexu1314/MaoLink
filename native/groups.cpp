@@ -413,7 +413,7 @@ void proxyOnly(Json& config, const std::vector<string>& selectors, const string&
         auto& members = group.at("proxies");
         auto safe = Json::array();
         for (const auto& member : members)
-            if (member != "DIRECT" && member != "COMPATIBLE" && member != "PASS" && member != "PASS-RULE")
+            if (!directTarget(member.get<std::string>()))
                 safe.push_back(member);
         if (safe.empty())
             safe.push_back("REJECT");

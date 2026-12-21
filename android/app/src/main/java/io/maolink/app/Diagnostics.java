@@ -13,6 +13,9 @@ import static android.view.ViewGroup.LayoutParams.*;
 import static io.maolink.app.Util.*;
 
 final class Diagnostics extends Ui {
+    static boolean handles(String page) {
+        return page.equals("网站测试与 IP") || page.equals("本机流量统计");
+    }
     private static final String[] IP={"ipwho.is","ipapi.co","api.ip.sb"};
     private static final String[] IP_URL={"https://ipwho.is/","https://ipapi.co/json/","https://api.ip.sb/geoip"};
     private static final int[] REFRESH={0,1,5,15};
@@ -31,10 +34,11 @@ final class Diagnostics extends Ui {
     private TextView batch,ip,query,total;
     private LinearLayout report;
     private long drawn;
-    Diagnostics(MainActivity a) {super(a); checks=a.checks;}
+    private final String view;
+    Diagnostics(MainActivity a,String view) {super(a); checks=a.checks; this.view=view;}
     @Override void build() {
         page();
-        switch (a.detail) {
+        switch (view) {
             case "运行日志": logs(); break;
             case "本机流量统计": statistics(); break;
             default: sites();
@@ -46,6 +50,10 @@ final class Diagnostics extends Ui {
         }
     }
     @Override void tick() {
+        if (view.equals("运行日志") && a.screen==this && drawn!=app.logRevision) {
+            a.changed();
+            return;
+        }
         if (batch!=null) {
             for (Map.Entry<String,TextView> item:labels.entrySet()) {
                 String host=item.getKey();
@@ -61,24 +69,46 @@ final class Diagnostics extends Ui {
         }
         if (total!=null && app.status==App.ON && SystemClock.elapsedRealtime()-drawn>5000) drawTotals();
     }
+    static void logSettings(Ui ui,LinearLayout c) {
+        int level=ui.state.optInt("logLevel",1);
+        ui.option(c,"ScrollText","日志级别",ui.t(App.LEVELS[level]),()->ui.menu("日志级别",App.LEVELS,
+                level,k->ui.app.save("logLevel",k)));
+    }
+    static void logActions(Ui ui,LinearLayout c) {
+        LinearLayout controls=ui.actions(c,7);
+        ui.act(controls,"清空日志",false,()->ui.confirm("清空日志","清除当前内存中的应用事件。","清空",
+                ()->{ui.app.clearEvents();ui.a.changed();}));
+        if (ui.state.optBoolean("developerOptions"))
+            ui.act(controls,"导出诊断",true,()->ui.a.saveDocument("MaoLink-diagnostic-"+
+                date("yyyyMMdd",System.currentTimeMillis())+".json",ui.app.report()));
+        ui.space(c,8);
+    }
     private void logs() {
+        drawn=app.logRevision;
+        boolean developer=state.optBoolean("developerOptions");
         String[] levels=App.LEVELS;
         LinearLayout c=card();
-        option(c,"ScrollText","日志级别",t(levels[state.optInt("logLevel",1)]),()->menu("日志级别",levels,
-                state.optInt("logLevel",1),k->app.save("logLevel",k)));
-        rule(c,47);
-        String[] filter={"全部","调试","信息","警告","错误"};
-        option(c,"ListFilter","筛选",filter[a.level],()->menu("筛选",filter,a.level,k->{a.level=k;a.changed();}));
-        LinearLayout controls=actions(c,7);
-        act(controls,"清空",false,()->confirm("清空日志","清除当前内存中的应用事件。","清空",()->{app.clearEvents();a.changed();}));
-        act(controls,"导出诊断",true,()->a.saveDocument("MaoLink-diagnostic-"+date("yyyyMMdd",System.currentTimeMillis())+".json",app.report()));
-        space(c,8);
-        hint(body,"最近 250 条应用事件。导出仅包含版本、运行状态、数量和固定事件名称，不含访问记录或订阅内容。");
+        if (developer) {
+            logSettings(this,c);
+            rule(c,47);
+        }
+        String[] filter=developer?new String[]{"全部","调试","信息","警告","错误"}:new String[]{"全部","信息","警告","错误"};
+        if (!developer && a.level==1) a.level=0;
+        int selected=developer || a.level==0 ? a.level : a.level-1;
+        option(c,"ListFilter","筛选",filter[selected],()->menu("筛选",filter,selected,k->{
+            a.level=developer || k==0?k:k+1;
+            a.draw(0);
+        }));
+        logActions(this,c);
+        hint(body,developer?"最近 250 条应用事件。导出仅包含版本、运行状态、数量和固定事件名称，不含访问记录或订阅内容。":
+                "最近 250 条应用事件，仅保存在本机内存中。");
+        if (!developer && state.optInt("logLevel",1)>1)
+            hint(body,"当前已限制日志记录。可在「设置管理 → 应用」开启开发者选项后调整日志级别。");
         List<JSONObject> events=app.events();
         LinearLayout logs=card(); int n=0;
         for (JSONObject e:events) {
             int level=e.optInt("level");
-            if (a.level!=0 && level!=a.level-1) continue;
+            if (!developer && level==0 || a.level!=0 && level!=a.level-1) continue;
             if (n++>0) rule(logs,0);
             LinearLayout r=actions(logs,0); pad(r,0,12);
             add(r,one(date("HH:mm:ss",e.optLong("time")),11,p.muted,false),WRAP_CONTENT,WRAP_CONTENT); space(r,8);
@@ -94,15 +124,18 @@ final class Diagnostics extends Ui {
         report=column(); put(c,report,7);
         drawTotals();
         heading(body,"记录选项");
-        LinearLayout options=card();
-        toggle(options,"Activity","本机流量统计","仅累计经过内核的流量",state.optBoolean("statistics",true),v->app.save("statistics",v));
-        rule(options,47);
-        toggle(options,"Globe2","域名排行","按实时连接采样，短连接可能未计入",state.optBoolean("keepHosts"),v->
-                confirm("域名排行",v?"将在本机加密保存近 30 天的访问域名和流量。":"将清除已有域名排行，保留每日总量。",
+        trafficSettings(this,card());
+    }
+    static void trafficSettings(Ui ui,LinearLayout options) {
+        App app=ui.app;
+        ui.toggle(options,"Activity","本机流量统计","仅累计经过内核的流量",ui.state.optBoolean("statistics",true),v->app.save("statistics",v));
+        ui.rule(options,47);
+        ui.toggle(options,"Globe2","域名排行","按实时连接采样，短连接可能未计入",ui.state.optBoolean("keepHosts"),v->
+                ui.confirm("域名排行",v?"将在本机加密保存近 30 天的访问域名和流量。":"将清除已有域名排行，保留每日总量。",
                         v?"开启":"关闭并清除",()->app.save("keepHosts",v)));
-        rule(options,47);
-        link(options,"Trash2","清除流量记录","",()->confirm("清除流量记录","清除本机历史记录后无法恢复。","清除",
-                ()->app.task(()->app.traffic.clear(app.vault,false),null)));
+        ui.rule(options,47);
+        ui.link(options,"Trash2","清除流量记录","清除本机历史与排行，保留订阅",()->ui.confirm("清除流量记录","清除本机历史记录后无法恢复。","清除",
+                ()->app.task(()->app.traffic.clear(app.vault,false),()->app.toast("已清除记录"))));
     }
     private void drawTotals() {
         drawn=SystemClock.elapsedRealtime();
@@ -149,19 +182,24 @@ final class Diagnostics extends Ui {
             add(r,one(fmt(names.optLong(host)),13,p.muted,false),WRAP_CONTENT,WRAP_CONTENT);
         }
     }
+    static void ipSettings(Ui ui,LinearLayout c) {
+        Checks checks=ui.a.checks;
+        int provider=ui.state.optInt("ipService"),refresh=ui.state.optInt("refreshIp");
+        ui.option(c,"MapPin","IP 查询服务",IP[provider],()->ui.menu("IP 查询服务",IP,provider,k->{
+            checks.ipMessage="尚未查询"; checks.next=0; ui.app.save("ipService",k);
+        }));
+        ui.rule(c,47);
+        ui.option(c,"Clock3","自动刷新",INTERVAL[refresh],()->ui.menu("自动刷新",INTERVAL,refresh,
+                k->{checks.next=0;ui.app.save("refreshIp",k);}));
+    }
     private void sites() {
         LinearLayout c=card();
-        int provider=state.optInt("ipService");
-        option(c,"MapPin","出口 IP",IP[provider],()->menu("IP 查询服务",IP,provider,k->{
-            checks.ipMessage="尚未查询"; checks.next=0; app.save("ipService",k);
-        }));
-        rule(c,47);
-        option(c,"Clock3","自动刷新",INTERVAL[state.optInt("refreshIp")],()->menu("自动刷新",INTERVAL,state.optInt("refreshIp"),
-                k->{checks.next=0;app.save("refreshIp",k);}));
+        ipSettings(this,c);
         ip=hint(c,checks.ipMessage);
         query=button("查询 IP",true,this::queryIp);
         add(c,query,MATCH_PARENT,44,0,0,10,0,8);
-        hint(body,"查询服务能看到出口 IP。已连接时通过内核查询，断开时通过直连查询。离开此页后暂停自动刷新。");
+        hint(body,"查询服务能看到出口 IP。已连接时通过内核查询，"+(ConnectionPolicy.strict(state)?
+                "严格保护下断开时暂停查询。":"断开时通过直连查询。")+"离开此页后暂停自动刷新。");
         heading(body,"网站测试");
         LinearLayout controls=actions(body,9);
         batch=act(controls,"批量测试",true,()->{
@@ -239,7 +277,7 @@ final class Diagnostics extends Ui {
         tick();
     }
     private String test(String host,Core core) {
-        if (core==null && !app.state.optBoolean("allowDirectFallback",false)) return "保护中";
+        if (core==null && ConnectionPolicy.strict(app.state)) return "已禁止";
         HttpsURLConnection c=null;
         try {
             long start=SystemClock.elapsedRealtime();
@@ -264,8 +302,8 @@ final class Diagnostics extends Ui {
         app.network.execute(()->{
             HttpsURLConnection c=null;
             try {
-                if (core==null && !app.state.optBoolean("allowDirectFallback",false)) {
-                    checks.ipMessage="网络保护已开启，请连接 VPN 后查询";
+                if (core==null && ConnectionPolicy.strict(app.state)) {
+                    checks.ipMessage="严格模式禁用直连查询，请先连接 VPN";
                     return;
                 }
                 URL target=https(IP_URL[provider]);
