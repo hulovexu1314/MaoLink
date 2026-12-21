@@ -30,7 +30,7 @@ public final class App extends Application {
     volatile Profile profile;
     volatile Core core;
     volatile Vault vault;
-    volatile boolean ready, opened;
+    volatile boolean ready, opened, needsVpnLock;
     volatile String loadError = "";
     volatile int status = OFF;
     volatile MaoVpn owner;
@@ -90,7 +90,7 @@ public final class App extends Application {
     synchronized List<JSONObject> events() { return new ArrayList<>(events); }
     synchronized void clearEvents() { events.clear(); ++logRevision; }
     synchronized byte[] report() {
-        return bytes(obj("app","MaoLink Android","version",VERSION,"engine","Mihomo "+ENGINE,
+        return bytes(obj("app","MaoLink Android","version",VERSION,"engine",CoreBackend.label(state),
                 "connected",status==ON,"count",array(state,"subscriptions").length(),
                 "events",new JSONArray(events)));
     }
@@ -184,6 +184,7 @@ public final class App extends Application {
     }
     void started(Core c) {
         traffic.reset(); failures = 0; nextSmart = 0;
+        needsVpnLock = false;
         core = c; status = ON; ++statusRevision;
         log(1,c.vpn ? "VPN 已连接" : "本地端口已启动");
         changed();

@@ -17,13 +17,14 @@ if(NOT country_hash STREQUAL "875730720c3fb8523f9a868d11a94e08041f9bc4487cb80d2d
 endif()
 set(notices "${CMAKE_CURRENT_SOURCE_DIR}/native/licenses")
 set(licenses "${notices}/GPL-3.0.txt" "${notices}/LGPL-3.0.txt" "${notices}/Qt-NOTICE.txt"
-             "${notices}/Qt-Attributions.txt" "${notices}/flag-icons.txt")
+             "${notices}/Qt-Attributions.txt" "${notices}/flag-icons.txt" "${notices}/Concord.txt"
+             "${notices}/Wintun.txt")
 set(lucide "${CMAKE_CURRENT_SOURCE_DIR}/native/licenses/lucide.txt")
 set(export_notice "${EXPORT_DIR}/licenses.txt")
 
-set(dir "${CMAKE_CURRENT_BINARY_DIR}/bundle-mihomo")
+set(dir "${CMAKE_CURRENT_BINARY_DIR}/bundle-cores")
 set(stage "${dir}/stage")
-set(inputs "${CORE_PATH}" "${geo}/Country.mmdb" "${geo}/geosite.dat")
+set(inputs "${CORE_PATH}" "${CONCORD_PATH}" "${geo}/Country.mmdb" "${geo}/geosite.dat")
 add_custom_command(OUTPUT "${dir}/standalone.rc" "${dir}/standalone_data.hpp"
   COMMAND ${CMAKE_COMMAND} -E make_directory "${stage}/core" "${stage}/licenses"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:MaoLinkService>" "${stage}/"

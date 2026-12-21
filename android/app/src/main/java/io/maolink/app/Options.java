@@ -103,9 +103,22 @@ final class Options extends Ui {
     private void developer() {
         boolean enabled=state.optBoolean("developerOptions");
         LinearLayout c=card();
-        toggle(c,"SlidersHorizontal","开发者选项","显示日志级别、调试事件和诊断导出",enabled,on->app.save("developerOptions",on));
+        boolean concord=ConnectionPolicy.concord(state);
+        toggle(c,"SlidersHorizontal","开发者选项","显示内核切换、日志级别和诊断导出",enabled,on->{
+            if (!on && concord) off(()->app.edit(true,null,"developerOptions",false,"coreBackend","mihomo"));
+            else app.save("developerOptions",on,"coreBackend","mihomo");
+        });
         if (!enabled) return;
         rule(c,47);
+        item(c,"Cpu","代理内核",CoreBackend.label(state)+"  ·  关闭开发者选项会恢复 Mihomo");
+        put(c,segments(new String[]{"Mihomo","Concord"},concord?1:0,k->{
+            if ((k==1)==concord) return;
+            off(()->app.edit(true,()->app.toast("下次连接将使用 "+CoreBackend.label(app.state)),
+                    "coreBackend",k==1?"concord":"mihomo"));
+        }),0);
+        space(c,12);
+        rule(c,0);
+        if (concord) item(c,"Info","Concord 实验性支持","随应用更新。若订阅不兼容，请切回 Mihomo。");
         Diagnostics.logSettings(this,c);
         Diagnostics.logActions(this,c);
     }
@@ -390,14 +403,14 @@ final class Options extends Ui {
     }
     private void about() {
         LinearLayout c=card();
-        item(c,"Cpu","MaoLink  "+VERSION,"Android  ·  Mihomo "+ENGINE+"  ·  随安装包更新");
+        item(c,"Cpu","MaoLink  "+VERSION,"Android  ·  "+CoreBackend.label(state)+"  ·  随安装包更新");
         rule(c,47);
         link(c,"ExternalLink","作者","DSQH（淡水千痕） · bilibili",()->{
             try { a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://space.bilibili.com/247027649"))); }
             catch (Exception e) { app.toast("未找到浏览器"); }
         });
         rule(c,47);
-        link(c,"BookOpen","开源许可","Mihomo "+ENGINE+"  ·  Qt Core 6.10.2",()->{
+        link(c,"BookOpen","开源许可","Mihomo  ·  Concord  ·  Qt Core 6.10.2",()->{
             try {
                 String[] files=a.getAssets().list("licenses");
                 if (files==null) return;

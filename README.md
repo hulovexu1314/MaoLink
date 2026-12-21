@@ -1,15 +1,15 @@
-# MaoLink 2.5.4 · Windows 与 Android
+# MaoLink 2.6.0 · Windows 与 Android
 
 手机端安装包、VPN 设置与构建步骤见 [Android 版](android/README.md)。下文介绍 Windows x64 版。桌面版是未签名的第三方客户端，使用 C++20 和 Qt 6 Widgets，建议使用 Windows 10 21H1 或更新的 64 位系统。
 
 ## 下载与升级
 
-Windows 版统一使用 **Mihomo v1.19.35**，两种打包方式的功能相同。旧版保存的 sing-box 内核选择会被忽略，下次保存网络设置时清除。仍可导入和导出兼容的 sing-box JSON。
+Windows 默认使用 **Mihomo**，内置 v1.19.35。开发者选项提供实验性的 [Concord v0.1.1+3](https://github.com/concord-net/concord/releases/tag/v0.1.1%2B3)。单文件版和解压版功能相同。旧版保存的 sing-box 内核选择会被忽略，下次保存网络设置时清除。仍可导入和导出兼容的 sing-box JSON。
 
 | 构建产物 | 使用方法 |
 | --- | --- |
-| `dist/2.5.4-standalone/MaoLink.exe` | 单文件版，直接运行。相同目录下还有 `MaoLink-2.5.4-windows-x64-standalone.zip` 和 `SHA256SUMS.txt`。 |
-| `dist/2.5.4/MaoLink-2.5.4-windows-x64.zip` | 动态 Qt 版，完整解压后运行 `MaoLink/MaoLink.exe`。 |
+| `dist/2.6.0-standalone/MaoLink.exe` | 单文件版，直接运行。相同目录下还有 `MaoLink-2.6.0-windows-x64-standalone.zip` 和 `SHA256SUMS.txt`。 |
+| `dist/2.6.0/MaoLink-2.6.0-windows-x64.zip` | 动态 Qt 版，完整解压后运行 `MaoLink/MaoLink.exe`。 |
 
 升级前先在托盘选择「退出 MaoLink」。保留 `MaoLink.exe` 文件名，以便开机自启和服务识别程序。新版沿用当前 Windows 用户的订阅和设置。单文件版会在 `%LOCALAPPDATA%\MaoLink\bundles\<程序 SHA-256>` 释放内核、地理库、服务助手和许可证，启动时校验并修复这些文件。
 
@@ -19,8 +19,8 @@ Windows 版统一使用 **Mihomo v1.19.35**，两种打包方式的功能相同�
 
 1. 在「订阅管理」展开「猫猫云」并选择「登录导入」，也可直接导入链接、文本或本地文件。导入后可能启动本地内核用于预热和测速，此时不会自动接管系统代理或 TUN。
 2. 在「节点选择」选组和节点，按需保存排除关键词。
-3. 默认关闭「允许直连回退」。在「设置管理 → 网络」选「服务模式」，按提示安装并启动服务。此时连接使用全局代理。若要使用用户模式连接，请先阅读下方的网络保护说明。
-4. 回到「连接概览」，选择「系统代理」「TUN 模式」或「仅本地端口」，点「点击连接」。使用 TUN 需要可用驱动和服务模式或管理员权限。使用系统代理时，程序会备份原设置，断开时尝试恢复并保留其他软件在此期间所做的更改。
+3. 在「连接概览」选择「系统代理」「TUN 模式」或「仅本地端口」，点「点击连接」。首次连接在原页选择运行模式。取消会保留原设置。
+4. 选「用户模式连接」可免安装使用。此操作会开启「允许直连回退」，代理异常时可能暴露本机公网 IP。需要系统断网保护时，选「安装服务并连接」，按提示授权安装。应用会记住选择，之后可在「设置管理 → 网络」修改。使用 TUN 需要可用驱动和服务模式或管理员权限。使用系统代理时，程序会备份原设置，断开时尝试恢复并保留其他软件在此期间所做的更改。
 5. 连接后，概览显示当前实际节点、延迟、时长和本次收发流量。概览可见时约每 30 秒复测一次 HTTPS 延迟，节点变化后重新测量，直连模式暂停。
 
 ## 订阅管理与用量
@@ -43,7 +43,7 @@ Windows 版统一使用 **Mihomo v1.19.35**，两种打包方式的功能相同�
 
 | 当前订阅 | 选线方式 |
 | --- | --- |
-| 有 `url-test` 自动组 | 优先使用「订阅自动选择」，隐藏智能优选。Mihomo 按订阅提供的间隔和容差测速，缺省为 300 秒和 50 毫秒。手动点选可固定节点，点「恢复自动选择」解除。 |
+| 有 `url-test` 自动组 | 优先使用「订阅自动选择」，隐藏智能优选。当前内核按订阅提供的间隔和容差测速，缺省为 300 秒和 50 毫秒。手动点选可固定节点，点「恢复自动选择」解除。 |
 | 没有 `url-test` 自动组 | 手选组可开启「智能优选」。客户端每 5 分钟比较当前组直接列出的候选节点，当前节点比最快节点慢 30 毫秒以内时保持不变。手选节点或换组后关闭优选。 |
 
 优先使用订阅自动组可保留提供方的切换节奏，避免重复测速。智能优选为只提供手选节点的订阅补充自动选线。
@@ -67,9 +67,9 @@ Windows 版统一使用 **Mihomo v1.19.35**，两种打包方式的功能相同�
 
 ### 服务模式与直连回退
 
-「用户模式」以当前用户权限运行 Mihomo。「服务模式」由 Windows 服务 `MaoLinkCore` 运行随包的内置版本，桌面窗口可保持普通权限。安装位置为 `%ProgramFiles%\MaoLink Service`。服务随 Windows 启动待命，只为安装用户的匹配客户端提供服务。
+「用户模式」以当前用户权限运行所选内核，无需安装或启动服务。「服务模式」由 Windows 服务 `MaoLinkCore` 运行随包的内置版本，桌面窗口可保持普通权限。安装位置为 `%ProgramFiles%\MaoLink Service`。服务随 Windows 启动待命，只为安装用户的匹配客户端提供服务。
 
-切换运行模式前请先断开连接。若仅有预热内核，确认停止后即可切换，使用本地端口的应用会短暂断开。切回用户模式会保留服务。安装、启动、停止和卸载服务时会请求管理员权限，请等待操作完成并查看状态。
+切换运行模式前请先断开连接。若仅有预热内核，确认停止后即可切换，使用本地端口的应用会短暂断开。切回用户模式会保留已安装的服务，可展开「管理已安装的服务」停止或卸载。用户模式下看不到安装按钮，点击「服务模式」会按实际状态提示安装、启动或直接选择。安装、启动、停止和卸载服务时会请求管理员权限，请等待操作完成并查看状态。
 
 | 允许直连回退 | 连接行为 |
 | --- | --- |
@@ -100,11 +100,14 @@ IPv6 和 DNS 覆写只影响内核。常规 DNS 和节点域名 DNS 支持 IP、
 
 「运行日志」保留本次运行最近 250 条应用事件，可筛选和清空。「设置管理 → 应用 → 开发者选项」默认关闭。开启后可调整日志级别、导出诊断日志、维护用户模式内核，并显示托盘中的目录和重启操作。诊断导出只含版本、状态、计数和事件类别，省略原始消息、账号、订阅地址、节点及访问记录。
 
-内核更新仅适用于**用户模式**。点「检查更新」可从 [Mihomo 官方稳定版](https://github.com/MetaCubeX/mihomo/releases/latest) 获取 Windows x64 compatible 包，经摘要校验和配置自检后保存到 `%LOCALAPPDATA%\MaoLink\CoreUpdates`。自动更新默认关闭，开启后约每 24 小时检查一次。下次启动用户模式内核时生效。更新版启动失败会尝试内置版本，「恢复内置」也可手动回退并关闭自动更新。服务模式始终运行随客户端提供的版本。
+打开「设置管理 → 应用 → 开发者选项」，在「代理内核」中选择 Mihomo 或 Concord。请先断开连接。若内核仅在预热，切换前会询问是否停止预热。已导入订阅时，切到 Concord 前会先用它校验当前配置。校验失败时保留原选择，切换成功后下次连接生效。排除关键词和订阅共用同一份本机设置。关闭开发者选项会恢复 Mihomo。服务模式同样支持两套随包内核，与代理内核的选择相互独立。
+
+Concord 随 MaoLink 升级。Mihomo 的在线内核更新仅适用于**用户模式**。点「检查更新」可从 [Mihomo 官方稳定版](https://github.com/MetaCubeX/mihomo/releases/latest) 获取 Windows x64 compatible 包，经摘要校验和配置自检后保存到 `%LOCALAPPDATA%\MaoLink\CoreUpdates`。自动更新默认关闭，开启后约每 24 小时检查一次。下次启动用户模式内核时生效。更新版启动失败会尝试内置版本，「恢复内置」也可手动回退并关闭自动更新。服务模式始终运行随客户端提供的版本。
 
 ## 数据与隐私
 
 - Windows 本机数据位于 `%LOCALAPPDATA%\MaoLink`。订阅、会话和账号缓存保存在 `profile.dpapi`，网络设置保存在 `network-options.dpapi`，本机流量统计保存在 `traffic.dpapi`，均受当前 Windows 用户的 DPAPI 保护。程序不保存登录密码。退出账号会移除账号会话、节点和缓存，保留独立订阅及已导出的文件。
+- Windows 上 Mihomo 从私有管道读取运行配置。Concord 的命令行接口读取临时文件，文件仅供文件所有者及系统访问，使用关闭即删除标志。完成校验或确认内核监听后立即关闭文件。不要把导出的配置发给他人。
 - 两端均不向猫猫云发送定时设备心跳或离线通知，请求头不附带设备标识、机型和系统版本。仍可主动打开「我的设备」查询服务端列表、历史或确认移除设备。登录、同步和套餐查询需要访问账号接口，服务商仍能看到请求来源 IP。接口对照见 [API 差异记录](docs/api-diff-5.6.3.json)。
 
 ## Windows 源码构建与自检
@@ -118,7 +121,7 @@ compat-upstream/geo/Country.mmdb
 compat-upstream/geo/geosite.dat
 ```
 
-动态版脚本在缺少 SDK 时下载并校验 Qt 6.8.3。单文件版首次构建还需 Ninja 和 Python，脚本会下载、校验并编译静态 Qt。两个脚本各自构建、运行离线自检并打包到上方列出的目录。
+两个 Windows 构建脚本都会调用 [Concord 下载脚本](scripts/get-concord.ps1)，自动准备并核对固定版本 Windows x64 核心文件的 SHA-256。动态版脚本在缺少 SDK 时下载并校验 Qt 6.8.3。单文件版首次构建还需 Ninja 和 Python，脚本会下载、校验并编译静态 Qt。两个脚本各自构建、运行离线自检并打包到上方列出的目录。
 
 ```powershell
 # 动态 Qt 版
@@ -135,8 +138,8 @@ $p = Start-Process -FilePath .\MaoLink.exe -ArgumentList '--self-test' -WindowSt
 $p.ExitCode
 ```
 
-Windows 的 `native/core_backend.hpp` 和 Android 的 `CoreBackend.java` 保留编译期内核适配接口。服务端独立校验内置 Mihomo。仓库不包含内核二进制、地理库、SDK、签名密钥或发行包。
+Windows 的 `native/core_backend.hpp` 和 Android 的 `CoreBackend.java` 负责选择随包内核。Windows 服务只接受内置的两种选择，并独立验证程序摘要。仓库不包含内核二进制、地理库、SDK、签名密钥或发行包。
 
 ## 第三方许可
 
-在「设置管理 → 应用 → 开源许可」查看本机随包许可。Qt 6.8.3 使用 LGPL v3，独立进程 Mihomo 使用 GPL v3。发行包还包含 Qt 第三方组件、nlohmann/json、yaml-cpp、Lucide、Feather 和 flag-icons 的声明。静态版可在干净构建目录中通过 `build-standalone.ps1 -QtPrefix <兼容静态 Qt SDK 路径>` 重新链接。再分发时请一并提供相应源码和构建材料，详见 [Qt 和内核许可说明](native/licenses/Qt-NOTICE.txt)。
+在「设置管理 → 应用 → 开源许可」查看本机随包许可。Qt 6.8.3 使用 LGPL v3，Mihomo 使用 GPL v3，Concord 使用 GPL v3 或更高版本。发行包还包含 Qt 第三方组件、nlohmann/json、yaml-cpp、Lucide、Feather 和 flag-icons 的声明。静态版可在干净构建目录中通过 `build-standalone.ps1 -QtPrefix <兼容静态 Qt SDK 路径>` 重新链接。再分发时请一并提供相应源码和构建材料，详见 [Qt 和内核许可说明](native/licenses/Qt-NOTICE.txt)。

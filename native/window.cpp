@@ -68,6 +68,7 @@ Window::Window(account::Transport transport, bool login)
         try {
             QSettings prefs(local::dataDir() + "/appearance.ini", QSettings::IniFormat);
             developerOptions = prefs.value("developerOptions", false).toBool();
+            useConcord = developerOptions && prefs.value("coreBackend").toString() == "concord";
             glass = prefs.value("glass", true).toBool();
             sidebarCollapsed = prefs.value("sidebarCollapsed", width() < 840).toBool();
             themeSchedule.read(prefs);

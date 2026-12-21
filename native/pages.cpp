@@ -1,4 +1,5 @@
 #include "window.hpp"
+#include "service_mode.hpp"
 #include "quota.hpp"
 #include "connections.hpp"
 #include "preferences.hpp"
@@ -282,7 +283,15 @@ void Window::home(QVBoxLayout* body, QWidget* viewport) {
         state->addWidget(label(ui::caption(routeLabels.value(routes.indexOf(route))), "chip"));
     state->addStretch();
     status->addLayout(state);
-    status->addSpacing(16);
+    if (ready() && !connected() && !guardPending && !runtime.allowDirectFallback &&
+        (network || !ml::serviceMode::enabled())) {
+        status->addSpacing(4);
+        auto* hint = label("点击连接可选免安装的用户模式或服务保护", "muted", true);
+        hint->setObjectName("connectionHint");
+        status->addWidget(hint);
+        status->addSpacing(6);
+    } else
+        status->addSpacing(16);
     auto info = row(nullptr, 25);
     auto metric = [&](QString title, QString glyph, QLabel* value) {
         auto group = column(nullptr, 3);

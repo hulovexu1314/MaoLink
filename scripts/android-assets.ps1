@@ -17,7 +17,7 @@ foreach ($dir in 'geo','licenses') {
 Copy-Item -LiteralPath "$shared\assets\brand.png" -Destination "$res\drawable-nodpi\brand.png"
 Copy-Item -LiteralPath "$shared\flags.tsv","$shared\flags.png" -Destination $assets
 Copy-Item -LiteralPath "$root\compat-upstream\geo\Country.mmdb","$root\compat-upstream\geo\geosite.dat" -Destination "$assets\geo"
-foreach ($name in @('flag-icons','lucide','GPL-3.0','LGPL-3.0')) {
+foreach ($name in @('flag-icons','lucide','GPL-3.0','LGPL-3.0','Concord')) {
     Copy-Item -LiteralPath "$shared\licenses\$name.txt" -Destination "$assets\licenses\$name.txt"
 }
 Copy-Item -LiteralPath "$root\compat-upstream\LICENSE.mihomo.txt" -Destination "$assets\licenses\Mihomo.txt"

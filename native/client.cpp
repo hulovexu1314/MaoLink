@@ -646,7 +646,7 @@ void Window::exportFile(int which) {
         return;
     task([this, which, path] {
         if (which == 0)
-            engine.check(data.files.yaml);
+            ml::Engine().check(data.files.yaml); // The exported format is Mihomo YAML.
         account::save(data.files, which, QDir::toNativeSeparators(path).toStdWString());
         return [this] {
             log("配置已另存为本地文件");
@@ -806,6 +806,80 @@ void Window::reconcileGuard() {
     recordGuard(ml::serviceMode::guardState());
 }
 
+bool Window::prepareConnection(Done after, bool confirmedTun, bool restoring) {
+    using State = ml::serviceMode::State;
+    const bool service = !network && ml::serviceMode::enabled();
+    const bool strict = !runtime.allowDirectFallback;
+    if (!service && !strict)
+        return true;
+    const auto state = network ? State::Missing : ml::serviceMode::state();
+    if (service && state == State::Ready)
+        return true;
+    if (restoring) {
+        information = "自动连接已暂停，请点击连接，选择用户模式或恢复服务保护";
+        log(information, Level::Warning);
+        render(page);
+        notify(information);
+        return false;
+    }
+    const auto answer = connectionChoice(this, state, strict, guardPending, route == "tun");
+    if (answer == ConnectionChoice::Manage) {
+        navigate(Advanced);
+        return false;
+    }
+    if (answer == ConnectionChoice::Cancel || busy || connected() || ending || quitting)
+        return false;
+    const bool useService = answer == ConnectionChoice::Service;
+    if ((!useService && guardPending) || (useService && network)) {
+        notify(useService ? "离线检查不操作系统服务" : "请先解除现有网络保护，再使用用户模式");
+        return false;
+    }
+    auto connectWithChoice = [this, useService, after, confirmedTun] {
+        if (quitting || ending)
+            return;
+        if (!useService && !runtime.allowDirectFallback) {
+            auto next = runtime;
+            next.allowDirectFallback = true;
+            if (!storeRuntime(next)) {
+                render(page);
+                return;
+            }
+            log("已选择免安装的用户模式，允许直连回退");
+        }
+        information.clear();
+        render(page);
+        launch(true, after, confirmedTun);
+    };
+    // An unprivileged first connection needs neither the broker nor UAC.
+    if (!service && !useService) {
+        connectWithChoice();
+        return false;
+    }
+    auto proceed = [this, state, useService, connectWithChoice] {
+        if (quitting || ending)
+            return;
+        const auto owner = static_cast<std::uintptr_t>(winId());
+        task([this, state, useService, connectWithChoice, owner] {
+            const auto error = ml::serviceMode::selectForConnection(useService, state, owner);
+            return [this, error, connectWithChoice] {
+                if (error.isEmpty()) {
+                    connectWithChoice();
+                    return;
+                }
+                information = error + "。可再次点击连接选择运行模式。";
+                log(information, Level::Warning);
+                render(page);
+                notify(information);
+            };
+        });
+    };
+    if (running)
+        disconnectCore(proceed, StopReason::Restart);
+    else
+        proceed();
+    return false;
+}
+
 void Window::launch(bool connectNow, Done after, bool confirmedTun, Json recovery) {
     if (busy || !ready() || connected())
         return;
@@ -813,26 +887,23 @@ void Window::launch(bool connectNow, Done after, bool confirmedTun, Json recover
         notify("服务操作尚未完成，请稍后启动内核");
         return;
     }
-    const bool protectNetwork = connectNow && !runtime.allowDirectFallback && !network;
+    if (network && connectNow && route != "local") {
+        notify("离线测试只允许本地端口");
+        return;
+    }
+    const bool protectNetwork = connectNow && !runtime.allowDirectFallback;
     if (guardPending && !protectNetwork) {
         if (connectNow || after)
             notify("网络保护仍可能生效，请在设置管理中核对服务并解除保护");
         return;
     }
-    if (protectNetwork && !ml::serviceMode::enabled()) {
-        notify("严格防泄漏需要 Windows 内核服务。请在「设置管理 → 网络」安装并选中服务模式");
-        navigate(Advanced);
+    if (connectNow && !prepareConnection(after, confirmedTun, !recovery.empty()))
         return;
-    }
     if (connectNow && route == "tun" && !confirmedTun &&
         !confirm(this, "TUN 模式",
                  ml::serviceMode::enabled() ? "Windows 服务将创建虚拟网卡并调整系统路由。继续吗？"
                                             : "启用 TUN 会创建虚拟网卡并调整系统路由，需要管理员权限。继续吗？"))
         return;
-    if (network && connectNow && route != "local") {
-        notify("离线测试只允许本地端口");
-        return;
-    }
     cancelMeasure();
     const bool tun = connectNow && route == "tun", system = connectNow && route == "system";
     const auto preferred = !recovery.empty() && explicitChoice ? recovery.at("choice").get<string>()

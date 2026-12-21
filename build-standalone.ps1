@@ -7,6 +7,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+& (Join-Path $PSScriptRoot 'scripts\get-concord.ps1')
 $build = Join-Path $PSScriptRoot 'build-native\static-msvc'
 if (-not $QtPrefix) {
     & (Join-Path $PSScriptRoot 'build-static-qt.ps1')

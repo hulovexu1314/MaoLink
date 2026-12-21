@@ -10,6 +10,7 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <bcrypt.h>
+#include "concord_profile.hpp"
 #include <iphlpapi.h>
 #include <shlobj.h>
 #include <winhttp.h>
@@ -73,15 +74,19 @@ string randomId() {
 struct VerifiedCore {
     fs::path path, resources;
     Handle image;
-    const bool trustedForService;
+    const bool concord, trustedForService;
 
     explicit VerifiedCore(const CoreImage& build)
-        : trustedForService(std::is_same_v<CoreBackend, MihomoBackend> && build.bundled()) {
+        : concord(build.isConcord()), trustedForService(build.bundled()) {
+        require(!concord || build.bundled(), "Concord 只允许使用内置版本");
         const auto root = ml::package::root();
         require(!root.isEmpty(), "无法获取 MaoLink 组件路径");
         resources = fs::path(root.toStdWString()) / L"core";
-        path = build.bundled() ? resources / CoreBackend::executable : fs::path(build.file.toStdWString());
-        const string expected = build.bundled() ? CoreBackend::digest : build.digest.toStdString();
+        const auto binary = concord ? ConcordBackend::executable : MihomoBackend::executable;
+        path = build.bundled() ? resources / binary : fs::path(build.file.toStdWString());
+        const string expected = concord        ? ConcordBackend::digest
+                                : build.bundled() ? MihomoBackend::digest
+                                                  : build.digest.toStdString();
         image.reset(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                                 FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
         BY_HANDLE_FILE_INFORMATION info{};
@@ -132,8 +137,10 @@ class Process {
 
   public:
     std::unique_ptr<serviceMode::Lease> remote;
+    ConcordProfile profile;
     ~Process() {
         terminate();
+        profile.close();
         if (!dir.empty()) {
             std::error_code ignored;
             fs::remove(dir / L"cache.db", ignored);
@@ -162,8 +169,8 @@ class Process {
         // request a service lease, even if the mode changes during validation.
         const bool checkOnly = mode == LaunchMode::Validate;
         if (mode == LaunchMode::Service || mode == LaunchMode::ProtectedService) {
-            require(testHome.empty() && core.trustedForService, "服务模式仅支持内置 Mihomo");
-            remote = serviceMode::launch(config, mode == LaunchMode::ProtectedService);
+            require(testHome.empty() && core.trustedForService, "服务模式仅支持随包内置的内核");
+            remote = serviceMode::launch(config, mode == LaunchMode::ProtectedService, core.concord);
             return;
         }
         PWSTR local = nullptr;
@@ -204,7 +211,7 @@ class Process {
         require(sink.get() != INVALID_HANDLE_VALUE && SetHandleInformation(write, HANDLE_FLAG_INHERIT, 0),
                 ioError);
         Handle report;
-        if (checkOnly && routed) {
+        if (checkOnly && (routed || core.concord)) {
             HANDLE reader = nullptr, writer = nullptr;
             require(CreatePipe(&reader, &writer, &sa, 0) != 0, ioError);
             report.reset(reader);
@@ -234,7 +241,10 @@ class Process {
         si.StartupInfo.hStdOutput = si.StartupInfo.hStdError = sink.get();
         si.lpAttributeList = list;
         PROCESS_INFORMATION process{};
-        wstring cmd = L"\"" + core.path.wstring() + L"\"" + CoreBackend::arguments(checkOnly);
+        if (core.concord)
+            profile.create(dir, config);
+        const auto args = core.concord ? ConcordBackend::arguments(checkOnly) : MihomoBackend::arguments(checkOnly);
+        wstring cmd = L"\"" + core.path.wstring() + L"\"" + args;
         auto env = environment();
         require(CreateProcessW(core.path.c_str(), cmd.data(), nullptr, nullptr, TRUE,
                                CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
@@ -245,21 +255,24 @@ class Process {
         input.reset();
         sink.reset();
 
-        // mihomo -f - consumes stdin. Neither credentials nor the controller secret are
-        // present in the command line or any temporary plaintext configuration.
-        bool sent = false;
-        std::thread writer([&] {
-            DWORD n = 0;
-            sent = WriteFile(write, config.data(), static_cast<DWORD>(config.size()), &n, nullptr) &&
-                   n == config.size();
-        });
-        if (WaitForSingleObject(writer.native_handle(), 10000) != WAIT_OBJECT_0) {
-            CancelSynchronousIo(writer.native_handle());
-            terminate();
+        if (core.concord)
+            output.reset();
+        else {
+            // Mihomo consumes the profile through stdin.
+            bool sent = false;
+            std::thread writer([&] {
+                DWORD n = 0;
+                sent = WriteFile(write, config.data(), static_cast<DWORD>(config.size()), &n, nullptr) &&
+                       n == config.size();
+            });
+            if (WaitForSingleObject(writer.native_handle(), 10000) != WAIT_OBJECT_0) {
+                CancelSynchronousIo(writer.native_handle());
+                terminate();
+            }
+            writer.join();
+            output.reset();
+            require(sent, "内核读取配置失败");
         }
-        writer.join();
-        output.reset();
-        require(sent, "内核读取配置失败");
         if (checkOnly) {
             DWORD code = 1;
             // Drain while waiting, including the final bytes after exit. Bound both
@@ -293,6 +306,11 @@ class Process {
                 require(status == WAIT_TIMEOUT, "内核自检失败");
             }
             require(GetExitCodeProcess(child.get(), &code) != 0, "无法获取内核自检结果");
+            if (core.concord) {
+                ConcordBackend::checkReport(messages);
+                require(code == 0, "Concord 配置自检未通过");
+                return;
+            }
             if (report)
                 checkRoutingReport(*routed, messages, code != 0);
             require(code == 0, "Mihomo 配置自检未通过，请检查节点参数");
@@ -557,7 +575,7 @@ void Engine::setCore(const CoreImage& image) {
 void Engine::check(const string& yaml) const {
     std::lock_guard guard(controls_);
     const auto config = standard(yaml);
-    Process().launch(VerifiedCore(image_), testHome_, CoreBackend::configuration(config), LaunchMode::Validate);
+    Process().launch(VerifiedCore(image_), testHome_, CoreController::configuration(config), LaunchMode::Validate);
 }
 
 void Engine::start(const string& yaml, int port, const string& mode, bool tun, const Json& overlay,
@@ -565,10 +583,12 @@ void Engine::start(const string& yaml, int port, const string& mode, bool tun, c
                    const Json& nodeDns, const Json& policy, const string& primary, bool validateOnly,
                    const RuntimeOptions& opts, bool protectNetwork) {
     std::lock_guard guard(controls_);
+    if (!testHome_.empty() && port == 0)
+        port = availablePort(0);
     require(port >= 1024 && port <= 65535, "混合代理端口应在 1024 至 65535 之间");
     validateMode(mode);
     const bool service = testHome_.empty() && serviceMode::enabled();
-    require(!protectNetwork || validateOnly || service, "严格防泄漏需要内置 Mihomo 服务模式");
+    require(!protectNetwork || validateOnly || service, "严格防泄漏需要使用 Windows 服务模式");
     auto config = standard(yaml);
     auto geo = routing(config, overlay);
     auto s = std::make_shared<Session>();
@@ -632,7 +652,7 @@ void Engine::start(const string& yaml, int port, const string& mode, bool tun, c
         proxyOnly(config, s->order, s->current(), s->exits.landing);
     if (protectNetwork || service)
         serviceMode::checkPolicy(config);
-    const auto runtime = CoreBackend::configuration(config);
+    const auto runtime = CoreController::configuration(config);
     require(runtime.size() <= 2 * maxConfig, "订阅分流加载失败，展开后的配置过大");
     Process().launch(core, testHome_, runtime, LaunchMode::Validate, geo,
                      overlay.empty() && policy.empty() ? nullptr : &config);
@@ -653,8 +673,9 @@ void Engine::start(const string& yaml, int port, const string& mode, bool tun, c
             require(GetTickCount64() < until, "无法确认本机混合代理和控制端口，请检查端口占用");
             Sleep(75);
         }
+        s->proc.profile.close();
         const auto cfg = s->request(L"/configs");
-        require(CoreBackend::matches(cfg, port, protectNetwork ? "global" : mode), "内核监听设置与请求不符");
+        require(CoreController::matches(cfg, port, protectNetwork ? "global" : mode), "内核监听设置与请求不符");
         const auto liveProxies = s->request(L"/proxies");
         size_t groupIndex = 0;
         for (const auto& item : config.at("proxy-groups")) {

@@ -2,8 +2,8 @@
 #include <windows.h>
 101 ICON "brand.ico"
 1 VERSIONINFO
-FILEVERSION 2,5,4,0
-PRODUCTVERSION 2,5,4,0
+FILEVERSION 2,6,0,0
+PRODUCTVERSION 2,6,0,0
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -13,11 +13,11 @@ BEGIN
   BEGIN
    VALUE "CompanyName","MaoLink"
    VALUE "FileDescription","MaoLink · Windows 客户端"
-   VALUE "FileVersion","2.5.4.0"
+   VALUE "FileVersion","2.6.0.0"
    VALUE "InternalName","MaoLink"
    VALUE "OriginalFilename","MaoLink.exe"
    VALUE "ProductName","MaoLink"
-   VALUE "ProductVersion","2.5.4.0"
+   VALUE "ProductVersion","2.6.0.0"
   END
  END
  BLOCK "VarFileInfo"

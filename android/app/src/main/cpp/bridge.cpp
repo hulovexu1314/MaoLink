@@ -174,6 +174,10 @@ Json runtime(Json config, const Json& options) {
     }
     if (protectedConnection)
         ml::proxyOnly(config, selectors, groupName, exits.landing);
+    if (options.value("concord", false)) {
+        config["maolink-strict"] = protectedConnection;
+        config["maolink-sdk"] = options.at("sdk");
+    }
     // Keep the exact bytes passed to the YAML reader. Android's JSONObject
     // escapes slashes in URLs, a JSON escape that YAML does not accept.
     return {{"config", config.dump()}, {"via", exits.via}, {"landing", exits.landing}};

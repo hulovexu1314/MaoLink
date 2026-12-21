@@ -14,6 +14,7 @@ final class Native {
     static { System.loadLibrary("maolink"); }
     private static native byte[] transform(int op, byte[] input, byte[] options);
     static native int launch(String binary, String directory, byte[] data, int tunnelFd, boolean validate);
+    static native int concordReady(int pid, boolean vpn);
     static native int status(int pid, boolean stop);
     static native boolean switchMode(int pid, int mode);
 

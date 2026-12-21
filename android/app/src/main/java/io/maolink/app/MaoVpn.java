@@ -82,8 +82,10 @@ public final class MaoVpn extends VpnService {
             Profile profile = app.profile;
             if (!app.ready || profile == null) throw new IllegalArgumentException("请先导入可用订阅");
             boolean strict = ConnectionPolicy.strict(app.state);
-            if (strict && !systemProtected())
-                throw new IllegalArgumentException("请在系统 VPN 设置开启 MaoLink 的始终开启 VPN 和阻止无 VPN 的连接（严格保护需要 Android 10 或更新版本）");
+            if (strict && (Build.VERSION.SDK_INT<29 || !tunnel)) {
+                app.needsVpnLock = true;
+                throw new IllegalArgumentException("严格保护需要 Android 10 或更高版本和系统 VPN");
+            }
             if (tunnel && prepare(this) != null) throw new IllegalArgumentException("请在应用内允许 VPN 连接");
             running = new Core(this,profile,app.state,active(app.state),tunnel,false);
             if (tunnel) {
@@ -97,6 +99,14 @@ public final class MaoVpn extends VpnService {
                 device = builder.establish();
                 if (device == null) throw new IllegalArgumentException("系统未建立 VPN，请重新授权");
             }
+            // Android checks the owner of the active VPN when reporting lockdown.
+            // Until establish() returns there may be no owner. Keep the engine
+            // stopped until the OS confirms both protections for our own VPN.
+            if (strict && !systemProtected()) {
+                app.needsVpnLock = true;
+                throw new IllegalArgumentException("系统 VPN 锁定未就绪，已停止连接");
+            }
+            if (cancelled.get()) return;
             running.start(profile,active(app.state),device == null ? -1 : device.getFd(),cancelled);
             if (cancelled.get()) return;
             app.started(running);

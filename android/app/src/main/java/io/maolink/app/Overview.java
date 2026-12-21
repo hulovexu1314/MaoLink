@@ -76,6 +76,12 @@ final class Overview extends Ui {
         });
         add(content,power,112,WRAP_CONTENT);
 
+        if (!empty && status==App.OFF && strict && app.needsVpnLock) {
+            LinearLayout protection=card();
+            link(protection,"Shield","严格保护未就绪","查看网络设置和直连回退选项",a::networkSettings);
+            hint(body,android.os.Build.VERSION.SDK_INT<29 ? "当前系统无法核验 VPN 锁定。严格保护需要 Android 10 或更高版本。"
+                    : "在系统 VPN 设置中为 MaoLink 开启「始终开启 VPN」和「阻止无 VPN 的连接」，然后重试。");
+        }
         if (!empty) {
             LinearLayout chosen=card(body,11,13,12), r=actions(chosen,0);
             String name=profile.selected(sub);

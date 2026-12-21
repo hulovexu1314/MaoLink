@@ -19,7 +19,7 @@ final class Core implements AutoCloseable {
     final String secret = id() + id();
     final int controller, port;
     final String via, landing;
-    final boolean vpn;
+    final boolean vpn, concord;
     private int pid = -1;
     private final String executable;
     private final File home;
@@ -101,12 +101,13 @@ final class Core implements AutoCloseable {
         port = probes ? 0 : state.optInt("port",10090);
         controller = unusedPort(port);
         home = directory(app);
-        executable = CoreBackend.executable(app);
+        concord = ConnectionPolicy.concord(state);
+        executable = CoreBackend.executable(app,concord);
         boolean v6 = state.optBoolean("ipv6"), override = state.optBoolean("dnsOverride");
         JSONArray fallback = systemDns(app,v6);
         boolean protectedConnection = tunnel && ConnectionPolicy.strict(state);
         JSONObject settings = obj("vpn",vpn,"ipv6",v6,"mode",ConnectionPolicy.mode(state),
-                "protectedConnection",protectedConnection,
+                "protectedConnection",protectedConnection,"concord",concord,"sdk",android.os.Build.VERSION.SDK_INT,
                 "port",port,"controller",controller,"secret",secret,"bootstrap",fallback,
                 "unified",state.optBoolean("unified",true),"dns",override ? servers(state.optString("dns"),fallback) : fallback,
                 "group",profile.group(sub),"choice",profile.selected(sub),"primary",sub.optString("primary"),
@@ -124,7 +125,9 @@ final class Core implements AutoCloseable {
             for (int i=0;i<200;i++) {
                 int status = Native.status(child,false);
                 if (status == 0) return;
-                if (status > 0) throw new IllegalArgumentException("内核未通过配置校验，请核对节点和分流规则");
+                if (status > 0) throw new IllegalArgumentException(concord
+                        ? "Concord 未通过配置校验，已保留原设置。请核对节点和分流规则。"
+                        : "内核未通过配置校验，请核对节点和分流规则");
                 Thread.sleep(50);
             }
             throw new IllegalArgumentException("内核校验超时");
@@ -135,14 +138,24 @@ final class Core implements AutoCloseable {
             if (port > 0) try (ServerSocket test = new ServerSocket(port,1,InetAddress.getByName("127.0.0.1"))) {
                 if (!test.isBound()) throw new IOException();
             } catch (IOException e) { throw new IllegalArgumentException("本地端口被占用，请在「设置管理 → 代理」修改本地代理端口"); }
+            if (vpn != (fd>=0)) throw new IllegalArgumentException("系统未交付 VPN 通道，请重新授权");
             pid = Native.launch(executable,home.getAbsolutePath(),config,fd,false);
             if (pid <= 0) throw new IllegalArgumentException("无法启动内置内核");
+            boolean accepted = false;
             long deadline = SystemClock.elapsedRealtime() + 10000;
             while (!cancelled.get() && SystemClock.elapsedRealtime() < deadline) {
-                if (!alive()) throw new IllegalArgumentException("内核未能启动，请检查节点和网络选项");
+                if (!alive()) throw new IllegalArgumentException(concord
+                        ? "Concord 未能启动，请检查节点和网络选项，或切回 Mihomo"
+                        : "内核未能启动，请检查节点和网络选项");
+                if (concord && !accepted) {
+                    int ready = Native.concordReady(pid,vpn);
+                    if (ready<0) throw new IllegalArgumentException("Concord 未能确认连接方式");
+                    if (ready==0) { Thread.sleep(50); continue; }
+                    accepted = true;
+                }
                 try {
                     JSONObject state = call("GET","/configs",null,900);
-                    if (CoreBackend.matches(state,port,vpn)) {
+                    if (CoreBackend.matches(state,port,vpn,accepted)) {
                         String group = profile.group(sub);
                         String choice = profile.selected(sub);
                         choose("GLOBAL",landing.isEmpty() ? group : landing);

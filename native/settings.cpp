@@ -156,26 +156,31 @@ void Window::settings(QVBoxLayout* body, QVBoxLayout* header, QScrollArea* scrol
     section("应用");
     auto dev = surface("card");
     auto line = row(dev, 10, 14, 12);
-    line->addWidget(titleBlock("Cpu", "开发者选项", "显示内核维护、日志级别和诊断导出"), 1);
+    line->addWidget(titleBlock("Cpu", "开发者选项", "显示内核切换、内核维护、日志级别和诊断导出"), 1);
     line->addWidget(optionSwitch("开发者选项", "developerOptions", developerOptions, [this](bool on) {
-        if (!network) {
-            QSettings prefs(local::dataDir() + "/appearance.ini", QSettings::IniFormat);
-            prefs.setValue("developerOptions", on);
-            prefs.sync();
-            if (prefs.status() != QSettings::NoError) {
-                render(Settings);
-                notify("开发者选项保存失败");
-                return;
-            }
-        }
-        developerOptions = on;
-        render(Settings);
+        setDevelopment(on, useConcord);
     }));
     body->addWidget(dev);
     if (developerOptions) {
         auto maintenance = surface("card");
         body->addWidget(maintenance);
-        coreControls(column(maintenance, 10, 14, 12));
+        auto* tools = column(maintenance, 10, 14, 12);
+        auto* choose = row();
+        tools->addLayout(choose);
+        choose->addWidget(titleBlock("Cpu", "代理内核", "默认使用 Mihomo。关闭开发者选项会恢复默认内核。"), 1);
+        auto* options = segments({"Mihomo", "Concord"}, useConcord ? 1 : 0,
+                                 [this](int index) { setDevelopment(true, index == 1); });
+        options->setObjectName("coreChoice");
+        options->setEnabled(!connected());
+        choose->addWidget(options);
+        if (connected())
+            tools->addWidget(label("请先断开连接再切换内核", "muted"));
+        if (useConcord)
+            tools->addWidget(label(coreName() + "  ·  实验性支持，随应用更新。若订阅不兼容，请切回 Mihomo。", "muted", true));
+        else {
+            tools->addWidget(rule());
+            coreControls(tools);
+        }
     }
     body->addWidget(label("MaoLink " + QCoreApplication::applicationVersion() + "  ·  " + coreName(), "strong"));
     aboutOptions(body);

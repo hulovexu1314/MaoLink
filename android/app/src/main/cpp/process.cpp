@@ -119,6 +119,19 @@ extern "C" JNIEXPORT jint JNICALL Java_io_maolink_app_Native_launch(
     return pid;
 }
 
+extern "C" JNIEXPORT jint JNICALL Java_io_maolink_app_Native_concordReady(
+    JNIEnv*, jclass, jint pid, jboolean vpn) {
+    std::lock_guard guard(lock);
+    const auto it = children.find(pid);
+    if (it == children.end())
+        return -1;
+    unsigned char reply{};
+    const auto count = recv(it->second, &reply, 1, MSG_DONTWAIT);
+    if (count < 0 && (errno == EAGAIN || errno == EINTR))
+        return 0;
+    return count == 1 && reply == (vpn ? 0xa1 : 0xa0) ? 1 : -1;
+}
+
 extern "C" JNIEXPORT jboolean JNICALL Java_io_maolink_app_Native_switchMode(
     JNIEnv*, jclass, jint pid, jint which) {
     std::lock_guard guard(lock);

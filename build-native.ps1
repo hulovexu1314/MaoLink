@@ -7,6 +7,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
+& (Join-Path $PSScriptRoot 'scripts\get-concord.ps1')
 $build = Join-Path $PSScriptRoot 'build-native\msvc'
 $sdk = Join-Path $PSScriptRoot 'build-native\sdk'
 

@@ -29,7 +29,7 @@ int main(int argc, char** argv) {
     QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
     QApplication app(argc, argv);
     app.setApplicationName("MaoLink");
-    app.setApplicationVersion("2.5.4");
+    app.setApplicationVersion("2.6.0");
     app.setQuitOnLastWindowClosed(false);
     if (app.arguments().contains("--self-test")) {
         // Exercise the deployed Qt plugin, embedded resources, exporter and core.
@@ -43,7 +43,8 @@ int main(int argc, char** argv) {
             const auto root = ml::package::root();
             if (!standalone::prepare(root) ||
                 QFile::exists(root + "/core/sing-box.exe") ||
-                !QFile::exists(root + "/licenses/Qt-NOTICE.txt"))
+                !QFile::exists(root + "/core/" + QString::fromWCharArray(ml::ConcordBackend::executable)) ||
+                !QFile::exists(root + "/licenses/Qt-NOTICE.txt") || !QFile::exists(root + "/licenses/Wintun.txt"))
                 return 9;
             QFile broken(root + "/core/geosite.dat");
             if (!broken.open(QIODevice::WriteOnly | QIODevice::Truncate))
@@ -96,7 +97,8 @@ int main(int argc, char** argv) {
                 if (!widget(id))
                     return 16;
             if (widget("nav-connections") || widget("coreChoice") || widget("coreCheck") || widget("logView") ||
-                widget("releaseNetworkGuard")->isEnabled())
+                widget("releaseNetworkGuard")->isEnabled() || !widget("installService")->isHidden() ||
+                !widget("startService")->isHidden() || test.chosenCore().isConcord())
                 return 14;
             for (int i = 0; i < 6; ++i) {
                 const auto id = "section-" + QByteArray::number(i);
@@ -121,6 +123,12 @@ int main(int argc, char** argv) {
             if (!widget("coreCheck") || !test.networkDraft || !test.networkDraft->dns ||
                 test.content->findChild<QSpinBox*>("port")->value() != test.port + 1)
                 return 26;
+            auto* coreChoice = widget("coreChoice");
+            if (!coreChoice || coreChoice->findChildren<QPushButton*>().size() != 2)
+                return 35;
+            coreChoice->findChildren<QPushButton*>().at(1)->click();
+            if (!test.chosenCore().isConcord() || !test.coreName().startsWith("Concord ") || widget("coreCheck"))
+                return 36;
             // Both editors share one saved policy, but have independent drafts.
             test.content->findChild<QLineEdit*>("ruleValue")->setText("example.org");
             press("landingAdd");
@@ -145,6 +153,32 @@ int main(int argc, char** argv) {
                 return 28;
             press("nav-settings");
             press("developerOptions");
+            if (widget("coreChoice") || test.chosenCore().isConcord() || !test.coreName().startsWith("Mihomo "))
+                return 37;
+            using Choice = ui::ConnectionChoice;
+            using Service = ml::serviceMode::State;
+            auto decide = [&](Service status, bool locked, const char* button, Choice expected) {
+                bool valid = false;
+                QTimer::singleShot(0, &test, [&] {
+                    auto* box = test.findChild<QDialog*>("connectionChoice");
+                    if (!box)
+                        return;
+                    auto* user = box->findChild<QPushButton*>("connectUser");
+                    valid = bool(user) != locked && (locked || user->accessibleDescription().contains("公网 IP"));
+                    if (auto* action = box->findChild<QPushButton*>(button))
+                        action->click();
+                    else
+                        box->reject();
+                });
+                return ui::connectionChoice(&test, status, true, locked, false) == expected && valid;
+            };
+            if (!decide(Service::Missing, false, "connectUser", Choice::User) ||
+                !decide(Service::Missing, false, "connectService", Choice::Service) ||
+                !decide(Service::Off, false, "cancel", Choice::Cancel) ||
+                !decide(Service::Ready, false, "connectService", Choice::Service) ||
+                !decide(Service::Outdated, false, "connectService", Choice::Manage) ||
+                !decide(Service::Off, true, "connectUser", Choice::Cancel))
+                return 38;
             auto legacy = test.runtime.serialize();
             legacy["singBox"] = true;
             legacy["allowDirectFallback"] = true;
@@ -183,6 +217,66 @@ int main(int argc, char** argv) {
             ml::Engine protectedCore;
             protectedCore.start(config.files.yaml, 10090, "rule", true, {}, {}, true, {}, false, {}, {}, {}, true,
                                 {}, true); // Validate service policy and kernel configuration only.
+            QTemporaryDir home;
+            if (!home.isValid())
+                return 39;
+            ml::Engine alternate;
+            alternate.setTestCoreHome(home.path().toStdWString());
+            alternate.setCore(ml::CoreImage::concord());
+            alternate.start(config.files.yaml, 0, "rule", true, {}, {}, true, {}, false, {}, {}, {}, true, {}, true);
+            alternate.start(config.files.yaml, 0);
+            if (!alternate.running() || alternate.nodes().empty() ||
+                QDirIterator(home.path(), {"config.yaml"}, QDir::Files, QDirIterator::Subdirectories).hasNext())
+                return 40;
+            alternate.select(alternate.nodes().front());
+            alternate.setMode("global");
+            alternate.setMode("rule");
+            alternate.stats();
+            alternate.stop();
+            // Exercise the actual overview button against a private loopback
+            // listener. No settings, system proxy or Windows service are touched.
+            {
+                Window first(test.network);
+                first.setAttribute(Qt::WA_DontShowOnScreen);
+                first.pulse.stop();
+                first.engine.setTestCoreHome(home.path().toStdWString());
+                first.port = 0;
+                first.route = "local";
+                first.data = config;
+                first.indexNodes();
+                first.autoOn = false;
+                first.render(Window::Home);
+                first.show();
+                auto clickPower = [&](QString button = {}) {
+                    auto* power = first.content->findChild<QPushButton*>("power");
+                    if (!power || !power->isEnabled())
+                        return false;
+                    bool prompted = false;
+                    QTimer choice;
+                    choice.setSingleShot(true);
+                    QObject::connect(&choice, &QTimer::timeout, &first, [&] {
+                        if (auto* box = first.findChild<QDialog*>("connectionChoice")) {
+                            prompted = true;
+                            if (auto* action = box->findChild<QPushButton*>(button))
+                                action->click();
+                            else
+                                box->reject();
+                        }
+                    });
+                    choice.start(0);
+                    power->click();
+                    first.workers.waitForDone();
+                    QApplication::processEvents();
+                    return prompted == !button.isEmpty() && first.page == Window::Home && !first.busy;
+                };
+                if (!clickPower("cancel") || first.connected() || first.runtime.allowDirectFallback)
+                    return 41;
+                if (!clickPower("connectUser") || !first.connected() || !first.runtime.allowDirectFallback ||
+                    !first.engine.running() || ml::serviceMode::enabled())
+                    return 42;
+                if (!clickPower() || first.connected() || !clickPower() || !first.connected() || !clickPower())
+                    return 43;
+            }
             // Exercise metadata refresh without requesting a profile or contacting the provider.
             int calls = 0;
             auto usage = account::usage(L"https://example.org/", "session-test", [&](const account::Request& req) {
@@ -220,7 +314,7 @@ int main(int argc, char** argv) {
             for (bool enabled : {false, true}) {
                 test.terminalEnabled = enabled;
                 test.render(Window::Home);
-                if (bool(test.content->findChild<QWidget*>("overviewPort")) != enabled ||
+                if (!widget("connectionHint") || bool(test.content->findChild<QWidget*>("overviewPort")) != enabled ||
                     bool(test.content->findChild<QWidget*>("overviewCopy")) != enabled)
                     return 20;
             }

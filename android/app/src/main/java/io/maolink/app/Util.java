@@ -16,7 +16,7 @@ import javax.net.ssl.HttpsURLConnection;
 final class Util {
     private Util() {}
     static final int LIMIT = 12 * 1024 * 1024;
-    static final String VERSION = "2.5.4", ENGINE = "v1.19.35";
+    static final String VERSION = "2.6.0", ENGINE = "v1.19.35";
     static final String[] MODES = {"rule", "global", "direct"};
     static final String[] MODE_NAMES = {"规则", "全局", "直连"};
     static final String[] EXPORTS = {"Mihomo YAML", "节点链接 TXT", "Base64 TXT", "sing-box JSON"};

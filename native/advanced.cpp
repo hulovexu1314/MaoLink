@@ -15,13 +15,78 @@ QVBoxLayout* section(QVBoxLayout* parent) {
 } // namespace
 
 ml::CoreImage Window::chosenCore() const {
+    if (developerOptions && useConcord)
+        return ml::CoreImage::concord();
     if (!network && ml::serviceMode::enabled())
         return {};
     return installed;
 }
 QString Window::coreName() const {
-    const auto version = running ? activeCore : chosenCore().version();
-    return "Mihomo " + version;
+    const auto image = chosenCore();
+    return running ? (image.isConcord() ? "Concord " : "Mihomo ") + activeCore : image.label();
+}
+void Window::setDevelopment(bool enabled, bool concord) {
+    concord = enabled && concord;
+    const bool switching = concord != useConcord;
+    auto reset = [this](QString message) {
+        render(Settings);
+        notify(message);
+    };
+    if (switching && (busy || connected() || checking || ml::serviceMode::operationPending())) {
+        reset("请先断开连接并等待当前操作完成，再切换内核");
+        return;
+    }
+    if (switching && running &&
+        !confirm(this, "切换内核", "切换需要停止预热内核。正在使用本地端口的应用会断开，继续吗？")) {
+        render(Settings);
+        return;
+    }
+    auto commit = [this, enabled, concord, switching, reset] {
+        if (!network) {
+            QSettings prefs(local::dataDir() + "/appearance.ini", QSettings::IniFormat);
+            prefs.setValue("developerOptions", enabled);
+            if (concord)
+                prefs.setValue("coreBackend", "concord");
+            else
+                prefs.remove("coreBackend");
+            prefs.sync();
+            if (prefs.status() != QSettings::NoError) {
+                reset("开发者选项保存失败");
+                return;
+            }
+        }
+        developerOptions = enabled;
+        useConcord = concord;
+        if (switching) {
+            engine.setCore(chosenCore());
+            delays.clear();
+            autoInfo.clear();
+            log("已切换到 " + coreName());
+        }
+        render(Settings);
+        if (switching)
+            notify("下次连接将使用 " + coreName());
+    };
+    auto apply = [this, switching, commit] {
+        if (switching && running)
+            disconnectCore(commit, StopReason::Restart);
+        else
+            commit();
+    };
+    if (!switching || !concord || !ready()) {
+        apply();
+        return;
+    }
+    // Check a developer backend before giving up the working warm-up session.
+    task([this, apply] {
+        ml::Engine verifier;
+        verifier.setCore(ml::CoreImage::concord());
+        verifier.start(data.files.yaml, port, mode.toStdString(), false,
+                       simple ? Json::object() : data.routing, groupName.toStdString(), true,
+                       simple ? std::set<std::string>{} : excludedNames(terms), unifiedDelay,
+                       data.nodeDns, policy, data.mainGroup, true, runtime);
+        return apply;
+    }, [reset](QString error) { reset("未切换内核。" + error); });
 }
 void Window::loadRuntime() {
     try {
@@ -111,7 +176,7 @@ void Window::advanced(QVBoxLayout* body) {
         const bool service = !network && ml::serviceMode::enabled();
         protection->addWidget(label(service
             ? "连接时使用全局代理。内核异常退出时仍阻止直连，主动断开或退出应用可解除保护。"
-            : "关闭回退时，连接需要上方的服务模式和全局代理。用户模式可用于预热和测速。",
+            : "当前要求系统断网保护。点击连接时，可选择免安装的用户模式并允许直连回退，或使用服务保护。",
             service ? "tip" : "warning", true));
     }
     if (guardPending && !connected())
@@ -157,7 +222,7 @@ void Window::advanced(QVBoxLayout* body) {
     auto* resolvers = add("常规 DNS", "dnsServers", draft.servers, "https://dns.alidns.com/dns-query");
     auto* node =
         add("节点域名 DNS（可选）", "dnsNodes", draft.nodes, "留空沿用账号专用解析或使用常规 DNS");
-    form->addWidget(label("支持 IP、system、HTTPS 和 TLS。Mihomo 每栏最多 8 个地址，用逗号分隔。"
+    form->addWidget(label("支持 IP、system、HTTPS 和 TLS。每栏最多 8 个地址，用逗号分隔。"
                           "系统 DNS 负责解析加密 DNS 的服务器名。",
                           "muted", true));
     if (!runtime.allowDirectFallback)

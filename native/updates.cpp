@@ -131,7 +131,7 @@ void Window::coreControls(QVBoxLayout* panel) {
     refreshUpdate();
 }
 void Window::checkUpdate(bool manual) {
-    if (checking || ending)
+    if (checking || ending || useConcord)
         return;
     if (network) {
         coreStatus = "离线检查，未访问 GitHub";

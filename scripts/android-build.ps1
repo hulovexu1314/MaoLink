@@ -27,6 +27,10 @@ function Invoke-MaoTool([string]$File, [string[]]$Options) {
     if ($LASTEXITCODE -ne 0) { throw "Tool failed ($LASTEXITCODE) $File" }
 }
 
+# Keep Rust/NDK cross-compilation settings out of the C++ and Go builds.
+$rustArgs=@('-NoProfile','-File',"$root\scripts\android-concord.ps1",'-Targets',($Abis -join ','),'-Jobs',"$Jobs")
+if ($Fetch) { $rustArgs+='-Fetch' }
+Invoke-MaoTool 'pwsh.exe' $rustArgs
 $native=@{}
 foreach ($abi in $Abis) {
     $qt=Join-Path $base "qt-$($QtFor[$abi])"
@@ -112,6 +116,7 @@ function Write-MaoApk([string[]]$Architectures,[string]$Name) {
             Invoke-MaoTool "$llvm\bin\llvm-strip.exe" @('--strip-unneeded','-o',"$out\maolink-$abi.so","$($native[$abi])\libmaolink.so")
             Add-MaoArchiveFile "$out\maolink-$abi.so" "$lib/libmaolink.so"
             Add-MaoArchiveFile "$base\maolink-engine-$arch.so" "$lib/libmihomo.so"
+            Add-MaoArchiveFile "$base\maolink-concord-$abi.so" "$lib/libconcord.so"
             Add-MaoArchiveFile "$base\qt-$qtName\lib\libQt6Core_$abi.so" "$lib/libQt6Core_$abi.so"
             Add-MaoArchiveFile "$llvm\sysroot\usr\lib\$triple\libc++_shared.so" "$lib/libc++_shared.so"
         }

@@ -50,6 +50,8 @@ class Window final : public QWidget {
     ml::RuntimeOptions runtime;
     bool guardPending = false;
     bool developerOptions = false;
+    bool useConcord = false;
+    void setDevelopment(bool enabled, bool concord);
     QString effectiveMode() const { return runtime.allowDirectFallback ? mode : QStringLiteral("global"); }
     void reconcileGuard();
     bool guardConfirmed = false;
@@ -256,6 +258,7 @@ class Window final : public QWidget {
     void refreshDueSubscription();
     void exportFile(int which);
     void logout();
+    bool prepareConnection(Done after, bool confirmedTun, bool restoring);
     void launch(bool connectNow, Done after = {}, bool confirmedTun = false, Json recovery = {});
     enum class StopReason { Disconnect, Restart, Failure };
     void disconnectCore(Done after = {}, StopReason reason = StopReason::Disconnect);

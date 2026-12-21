@@ -6,6 +6,9 @@ import org.json.JSONObject;
 // overrides into the saved preferences when changing an unrelated option.
 final class ConnectionPolicy {
     private ConnectionPolicy() {}
+    static boolean concord(JSONObject state) {
+        return state.optBoolean("developerOptions",false) && "concord".equals(state.optString("coreBackend",""));
+    }
     static boolean strict(JSONObject state) {
         return !state.optBoolean("allowDirectFallback",false);
     }

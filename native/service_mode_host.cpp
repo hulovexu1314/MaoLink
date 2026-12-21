@@ -7,6 +7,8 @@
 #include <winhttp.h>
 #include "service_mode_policy.hpp"
 #include "network_guard.hpp"
+#include "core_backend.hpp"
+#include "concord_profile.hpp"
 #include <functional>
 #include <thread>
 
@@ -19,8 +21,10 @@ std::string base64Encode(const std::string&) {
 
 namespace {
 using namespace ml::serviceMode::wire;
-constexpr auto coreFile = L"mihomo-windows-amd64-compatible-v1.19.35.exe";
-constexpr auto coreDigest = "c9fd94ddd922bbf0151d046f3b3db4f4be02da9f8bfc32cf288acde0cd507f27";
+constexpr auto coreFile = ml::MihomoBackend::executable;
+constexpr auto coreDigest = ml::MihomoBackend::digest;
+constexpr auto concordFile = ml::ConcordBackend::executable;
+constexpr auto concordDigest = ml::ConcordBackend::digest;
 constexpr auto sitesDigest = "f29ef6fa36cf87a34a9892f87cc9b27e37d162a1afca024fdd746b8ca3277729";
 constexpr auto countryDigest = "875730720c3fb8523f9a868d11a94e08041f9bc4487cb80d2d207497b76a9294";
 constexpr auto product = L"MaoLink 内核服务";
@@ -90,7 +94,7 @@ bool plainDirectory(const fs::path& folder) {
 void removeFiles(const fs::path& folder) {
     if (!plainDirectory(folder))
         return;
-    for (auto file : {hostFile, coreFile, L"Country.mmdb", L"geosite.dat", L"cache.db"}) {
+    for (auto file : {hostFile, coreFile, concordFile, L"Country.mmdb", L"geosite.dat", L"cache.db"}) {
         const auto path = folder / file;
         const auto attrs = GetFileAttributesW(path.c_str());
         if (attrs == INVALID_FILE_ATTRIBUTES) {
@@ -205,6 +209,7 @@ void install(SC_HANDLE manager, DWORD pid) {
     try {
         Verified(host).copyTo(folder / hostFile);
         Verified(package / L"core" / coreFile, coreDigest).copyTo(folder / coreFile);
+        Verified(package / L"core" / concordFile, concordDigest).copyTo(folder / concordFile);
         Verified(package / L"core" / L"Country.mmdb", countryDigest).copyTo(folder / L"Country.mmdb");
         Verified(package / L"core" / L"geosite.dat", sitesDigest).copyTo(folder / L"geosite.dat");
         svc = service(CreateServiceW(manager, serviceName, product,
@@ -278,6 +283,8 @@ DWORD peer(HANDLE pipe) {
     return pid;
 }
 
+bool controllerOwned(DWORD pid, unsigned short port);
+
 // The job has exactly one process and the service is the only holder of its kill-on-close handle.
 class Core {
     Handle job, process;
@@ -293,9 +300,12 @@ class Core {
                 WaitForSingleObject(child(), 3000);
         }
     }
-    void launch(const string& runtime) {
-        const auto root = directory(), path = root / coreFile;
-        const Verified image(path, coreDigest);
+    void launch(const string& runtime, bool concord, unsigned short controller) {
+        const auto root = directory(), path = root / (concord ? concordFile : coreFile);
+        const Verified image(path, concord ? concordDigest : coreDigest);
+        ml::ConcordProfile profile;
+        if (concord)
+            profile.create(root, runtime);
         job.reset(CreateJobObjectW(nullptr, nullptr));
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
         limits.BasicLimitInformation.LimitFlags =
@@ -330,13 +340,23 @@ class Core {
         si.StartupInfo.hStdOutput = si.StartupInfo.hStdError = sink.get();
         si.lpAttributeList = list;
         PROCESS_INFORMATION info{};
-        wstring cmd = L"\"" + path.wstring() + L"\" -d . -f -";
+        const auto args = concord ? ml::ConcordBackend::arguments(false) : ml::MihomoBackend::arguments(false);
+        wstring cmd = L"\"" + path.wstring() + L"\"" + args;
         require(CreateProcessW(path.c_str(), cmd.data(), nullptr, nullptr, TRUE,
                                CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr, root.c_str(),
                                &si.StartupInfo, &info) != FALSE);
         process.reset(info.hProcess);
         CloseHandle(info.hThread);
         input.reset();
+        if (concord) {
+            output.reset();
+            // Do not retain the privileged controller secret in a temporary file
+            // past startup. Never assume an unrelated listener belongs to us.
+            const auto until = GetTickCount64() + 10000;
+            while (!controllerOwned(id(), controller))
+                require(GetTickCount64() < until && WaitForSingleObject(child(), 60) == WAIT_TIMEOUT);
+            return;
+        }
         bool sent = false;
         std::thread write([&] {
             DWORD count = 0;
@@ -384,6 +404,8 @@ struct Broker {
         require(bool(http));
         const bool guarded = config.value("maolink-guard", false);
         config.erase("maolink-guard");
+        const bool concord = config.value("maolink-concord", false);
+        config.erase("maolink-concord");
         policy.validate(config);
         if (guarded) {
             require(config.at("mode") == "global" && config.at("rules") == Json::array({"MATCH,GLOBAL"}));
@@ -394,10 +416,10 @@ struct Broker {
                     require(member != "DIRECT" && member != "COMPATIBLE" && member != "PASS" && member != "PASS-RULE");
             }
             require(hasGlobal);
-            protection = std::make_unique<ml::networkGuard::Lease>(directory() / coreFile);
+            protection = std::make_unique<ml::networkGuard::Lease>(directory() / (concord ? concordFile : coreFile));
         }
         config["secret"] = secret; // The caller never gets the privileged control token.
-        core.launch(config.dump());
+        core.launch(config.dump(), concord, policy.controller);
     }
     string request(const Json& cmd) const {
         keys(cmd, {"method", "path", "body"});

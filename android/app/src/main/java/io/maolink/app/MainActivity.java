@@ -151,6 +151,11 @@ public final class MainActivity extends Activity implements App.Observer {
         }
         tab=target; detail=""; draw(offsets[tab]);
     }
+    void networkSettings() {
+        offsets[SETTINGS]=0;
+        settingsGroup=0;
+        tab(SETTINGS);
+    }
     void open(String page) {
         remember(); detail=page; draw(0);
     }

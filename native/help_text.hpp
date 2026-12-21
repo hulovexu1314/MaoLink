@@ -20,8 +20,8 @@ inline QString helpText(const QString& title, int language) {
             "در حالت قانون، بسته به قوانین درخواست از پروکسی می‌گذرد، مستقیم وصل می‌شود یا مسدود می‌شود.\nدر حالت سراسری، تمام ترافیک ورودی به MaoLink از گروه انتخابی می‌گذرد.\nدر حالت مستقیم از پروکسی استفاده نمی‌شود."
         }},
         {u"连接方式", {
-            "系统代理适合浏览器等遵循系统设置的应用。\nTUN 通过虚拟网卡转发流量，适合忽略系统代理的应用。请使用 Mihomo，选择服务模式或以管理员权限运行。\n仅本地端口需在应用内手动填写代理地址。",
-            "System works for browsers and other apps that use Windows proxy settings.\nTUN uses a virtual network adapter. Use Mihomo in service mode or run as administrator.\nLocal only lets you set the HTTP or SOCKS5 proxy address manually in individual apps.",
+            "系统代理适合浏览器等遵循系统设置的应用。\nTUN 通过虚拟网卡转发流量，适合忽略系统代理的应用。请选择服务模式或以管理员权限运行。\n仅本地端口需在应用内手动填写代理地址。",
+            "System works for browsers and other apps that use Windows proxy settings.\nTUN uses a virtual network adapter. Use service mode or run as administrator.\nLocal only lets you set the HTTP or SOCKS5 proxy address manually in individual apps.",
             "系統代理適用於遵循 Windows 代理設定的瀏覽器等應用程式。\nTUN 透過虛擬網路介面卡接管流量，適合忽略系統代理的遊戲等程式，需要系統管理員權限。\n僅本機連接埠適合個別設定，請在程式中手動填入 HTTP 或 SOCKS5 代理位址。",
             "시스템은 Windows 프록시 설정을 따르는 브라우저 등에 적합합니다.\nTUN은 가상 네트워크 어댑터로 시스템 프록시를 무시하는 게임 등의 트래픽을 처리하며 관리자 권한이 필요합니다.\n로컬 전용은 원하는 앱에 HTTP 또는 SOCKS5 프록시 주소를 직접 입력할 때 사용합니다.",
             "システムは Windows のプロキシ設定に従うブラウザーなどに適しています。\nTUN は仮想ネットワークアダプターを使うため、システム設定を無視するゲームなどにも使えます。管理者権限が必要です。\nローカルでは対象アプリに HTTP または SOCKS5 のプロキシアドレスを手動で設定します。",

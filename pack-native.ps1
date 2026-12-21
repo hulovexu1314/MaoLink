@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
-$version = '2.5.4'
+$version = '2.6.0'
 $archiveName = "MaoLink-$version-windows-x64.zip"
 $build = Join-Path $PSScriptRoot 'build-native\msvc'
 $release = Join-Path $build 'Release'
@@ -57,7 +57,7 @@ function Add-DistributionFile([string]$Name, [string]$Source, [string]$Expected 
 }
 
 # Only release files from the CMake output can enter the archive. These SHA-256
-# values correspond to the project's Qt 6.8.3 MSVC x64 SDK, Mihomo and geo data.
+# values correspond to the project's Qt 6.8.3 MSVC x64 SDK, Mihomo, Concord and geo data.
 $assets = [ordered]@{
     'Qt6Core.dll' = '0CC62E841959FB8F6D366EA116C6F6BBC273E30F0EF90D8AA2E4ADEB81FD63F8'
     'Qt6Gui.dll' = 'CA9F20D9B59D5BC321A87005B926B853EBCD6A2394823E14D3C8B5FC5702FA8C'
@@ -66,6 +66,7 @@ $assets = [ordered]@{
     'Qt6Svg.dll' = 'EFAF94C5C757A430EC5B89FC209089B14171B5CCE945DB961C32264F1CC99F80'
     'platforms/qwindows.dll' = '12577A7C4F2230BBEA53F279573D7E3D1A08D631197855481E1E1580F61BB877'
     'core/mihomo-windows-amd64-compatible-v1.19.35.exe' = 'C9FD94DDD922BBF0151D046F3B3DB4F4BE02DA9F8BFC32CF288ACDE0CD507F27'
+    'core/concord-v0.1.1.3-x86_64-pc-windows-msvc.exe' = 'F1F4BDC92FA0B06CF4CD639998FE8493A400C2288C431529C981D642D58D674B'
     'core/Country.mmdb' = '875730720C3FB8523F9A868D11A94E08041F9BC4487CB80D2D207497B76A9294'
     'core/geosite.dat' = 'F29EF6FA36CF87A34A9892F87CC9B27E37D162A1AFCA024FDD746B8CA3277729'
 }
@@ -119,6 +120,8 @@ while ($pending.Count) {
 $notices = Join-Path $PSScriptRoot 'native\licenses'
 Add-DistributionFile 'licenses/GPL-3.0.txt' (Join-Path $notices 'GPL-3.0.txt') '3972DC9744F6499F0F9B2DBF76696F2AE7AD8AF9B23DDE66D6AF86C9DFB36986'
 Add-DistributionFile 'licenses/LGPL-3.0.txt' (Join-Path $notices 'LGPL-3.0.txt') 'EA7D049C7705DC13AFC202DD18E1827F3484F8212FD3FA7B82FC4A0C363432C9'
+Add-DistributionFile 'licenses/Concord.txt' (Join-Path $notices 'Concord.txt')
+Add-DistributionFile 'licenses/Wintun.txt' (Join-Path $notices 'Wintun.txt')
 Add-DistributionFile 'licenses/flag-icons.txt' (Join-Path $notices 'flag-icons.txt')
 Add-DistributionFile 'licenses/Qt-NOTICE.txt' (Join-Path $notices 'Qt-NOTICE.txt')
 Add-DistributionFile 'licenses/Qt-Attributions.txt' (Join-Path $notices 'Qt-Attributions.txt')

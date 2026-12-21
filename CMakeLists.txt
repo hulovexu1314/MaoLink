@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(MaoLink VERSION 2.5.4 LANGUAGES CXX RC)
+project(MaoLink VERSION 2.6.0 LANGUAGES CXX RC)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTORCC ON)
@@ -66,6 +66,14 @@ add_dependencies(MaoLink MaoLinkService)
 target_link_libraries(MaoLink PRIVATE desktop)
 set(CORE_NAME "mihomo-windows-amd64-compatible-v1.19.35.exe")
 set(CORE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/compat-upstream/${CORE_NAME}")
+set(CONCORD_PATH "${CMAKE_CURRENT_SOURCE_DIR}/compat-upstream/concord-v0.1.1.3-x86_64-pc-windows-msvc.exe")
+if(NOT EXISTS "${CONCORD_PATH}")
+  message(FATAL_ERROR "Missing Concord. Run scripts/get-concord.ps1 first.")
+endif()
+file(SHA256 "${CONCORD_PATH}" CONCORD_SHA)
+if(NOT CONCORD_SHA STREQUAL "f1f4bdc92fa0b06cf4cd639998fe8493a400c2288c431529c981d642d58d674b")
+  message(FATAL_ERROR "Unexpected Concord executable")
+endif()
 file(SHA256 "${CORE_PATH}" CORE_SHA)
 if(NOT CORE_SHA STREQUAL "c9fd94ddd922bbf0151d046f3b3db4f4be02da9f8bfc32cf288acde0cd507f27")
   message(FATAL_ERROR "Unexpected Mihomo executable")
@@ -75,7 +83,7 @@ if(MAOLINK_STATIC)
 else()
 add_custom_command(TARGET MaoLink POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:MaoLink>/core"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CORE_PATH}" "$<TARGET_FILE_DIR:MaoLink>/core/"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CORE_PATH}" "${CONCORD_PATH}" "$<TARGET_FILE_DIR:MaoLink>/core/"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/compat-upstream/geo/Country.mmdb" "${CMAKE_CURRENT_SOURCE_DIR}/compat-upstream/geo/geosite.dat" "$<TARGET_FILE_DIR:MaoLink>/core/"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:MaoLink> "$<TARGET_FILE_DIR:MaoLink>"
   COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:MaoLink>/platforms"
