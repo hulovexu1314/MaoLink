@@ -1,0 +1,313 @@
+Qt 6.8.3 third-party attributions
+
+These entries are from the Qt binary SDK SPDX reports for qtbase and qtsvg.
+The reports cover optional features and platforms as well as the Windows build.
+See Qt-NOTICE.txt for the matching source repositories.
+
+## qtbase
+
+PCRE2 - Stack-less Just-In-Time Compiler 10.45
+Copyright (c) 2009-2024 Zoltan Herczeg
+BSD-2-Clause
+https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.45/pcre2-10.45.tar.bz2
+https://github.com/qt/qtbase/tree/v6.8.3/src/3rdparty/pcre2
+
+PCRE2 10.45
+Copyright (c) 1997-2024 University of Cambridge
+Copyright (c) 2010-2024 Zoltan Herczeg
+LicenseRef-BSD-3-Clause-with-PCRE2-Binary-Like-Packages-Exception
+https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.45/pcre2-10.45.tar.bz2
+https://github.com/qt/qtbase/tree/v6.8.3/src/3rdparty/pcre2
+
+Data Compression Library (zlib) 1.3.1
+(C) 1995-2024 Jean-loup Gailly and Mark Adler
+Zlib
+https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz
+https://github.com/qt/qtbase/tree/v6.8.3/src/3rdparty/zlib
+
+Unicode Character Database (UCD) 34
+Copyright (C) 1991-2022 Unicode, Inc.
+Unicode-3.0
+https://www.unicode.org/ucd/
+https://github.com/qt/qtbase/tree/v6.8.3/src/corelib/text
+
+Unicode Common Locale Data Repository (CLDR) v46.1
+Copyright (C) 2004-2023 Unicode, Inc.
+Unicode-3.0
+https://cldr.unicode.org/
+https://github.com/qt/qtbase/tree/v6.8.3/src/corelib/text
+
+SipHash Algorithm
+Copyright (C) 2012-2014 Jean-Philippe Aumasson
+Copyright (C) 2012-2014 Daniel J. Bernstein <djb@cr.yp.to>
+Copyright (C) 2016 Intel Corporation
+CC0-1.0
+https://raw.githubusercontent.com/veorq/SipHash/adcbf09b1684a718f594faa650ffc56bacdb0777/siphash24.c
+https://github.com/qt/qtbase/tree/v6.8.3/src/3rdparty/siphash
+
+BLAKE2 (reference implementation) ed1974ea83433eba7b2d95c5dcd9ac33cb847913
+Copyright 2012, Samuel Neves <sneves@dei.uc.pt>
+CC0-1.0 OR Apache-2.0
+https://github.com/BLAKE2/BLAKE2/tree/ed1974ea83433eba7b2d95c5dcd9ac33cb847913
+https://github.com/qt/qtbase/tree/v6.8.3/src/3rdparty/blake2
+
+MD4
+Written by Alexander Peslyak - better known as Solar Designer <solar@openwall.com> - in 2001, and placed in the public domain. There's absolutely no warranty.
+CC0-1.0
+https://github.com/qt/qtbase/tree/v6.8.3/src/3rdparty/md4
+
+MD5
+Written by Colin Plumb in 1993, no copyright is claimed. Ian Jackson <ian@chiark.greenend.org.uk>.
+CC0-1.0
+https://github.com/qt/qtbase/tree/v6.8.3/src/3rdparty/md5
+
+Secure Hash Algorithm SHA-1
+Copyright (C) Dominik Reichl <dominik.reichl@t-online.de>
+Copyright (C) 2016 The Qt Company Ltd
+LicenseRef-SHA1-Public-Domain
+http://www.dominik-reichl.de/projects/csha1/
+https://github.com/qt/qtbase/tree/v6.8.3/src/3rdparty/sha1
+
+Secure Hash Algorithm SHA-3 - brg_endian 4b9e13ead2c5b5e41ca27c65de4dd69ae0bac228
+Copyright (c) 1998-2013, Brian Gladman, Worcester, UK. All rights reserved.
+BSD-2-Clause
+https://github.com/qt/qtbase/tree/v6.8.3/src/3rdparty/sha3
+
+Secure Hash Algorithm SHA-3 - Keccak 3.2
+Guido Bertoni, Joan Daemen, Michaël Peeters and Gilles Van Assche.
+To the extent possible under law, the implementers have waived all copyright
+and related or neighboring rights to the source code in this file.
+CC0-1.0
+https://github.com/qt/qtbase/tree/v6.8.3/src/3rdparty/sha3
+
+Secure Hash Algorithms SHA-384 and SHA-512
+Copyright (c) 2011 IETF Trust and the persons identified as authors of the code.
+BSD-3-Clause
+https://github.com/qt/qtbase/tree/v6.8.3/src/3rdparty/rfc6234
+
+TinyCBOR 0.6.1
+Copyright (C) 2015-2021 Intel Corporation
+MIT
+https://github.com/intel/tinycbor/archive/v0.6.1/tinycbor-0.6.1.tar.gz
+https://github.com/qt/qtbase/tree/v6.8.3/src/3rdparty/tinycbor
+
+Efficient Binary-Decimal and Decimal-Binary Conversion Routines for IEEE Doubles 3.3.0
+Copyright 2006-2012, the V8 project authors
+BSD-3-Clause
+https://github.com/google/double-conversion/releases/tag/v3.3.0
+https://github.com/qt/qtbase/tree/v6.8.3/src/3rdparty/double-conversion
+
+Easing Equations by Robert Penner
+Copyright (c) 2001 Robert Penner
+BSD-3-Clause
+http://robertpenner.com/easing/
+https://github.com/qt/qtbase/tree/v6.8.3/src/3rdparty/easing
+
+Apache Tika MimeType Definitions 5101bc7fb090ed7deffe56837d7633c9485a1e5d
+Copyright 2024 The Apache Software Foundation
+Apache-2.0
+https://github.com/apache/tika/blob/5101bc7fb090ed7deffe56837d7633c9485a1e5d/tika-core/src/main/resources/org/apache/tika/mime/tika-mimetypes.xml
+https://github.com/qt/qtbase/tree/v6.8.3/src/corelib/mimetypes/3rdparty
+
+LibPNG 1.6.47
+Copyright (c) 1995-2025 The PNG Reference Library Authors
+Copyright (c) 2000-2025 Cosmin Truta
+Copyright (c) 1998-2018 Glenn Randers-Pehrson
+Copyright (c) 1996-1997 Andreas Dilger
+Copyright (c) 1995-1996 Guy Eric Schalnat, Group 42, Inc.
+Copyright (c) 2000-2017 Simon-Pierre Cadieux
+Copyright (c) 2000-2017 Eric S. Raymond
+Copyright (c) 2000-2017 Mans Rullgard
+Copyright (c) 2000-2017 Gilles Vollant
+Copyright (c) 2000-2017 James Yu
+Copyright (c) 2000-2017 Mandar Sahastrabuddhe
+Copyright (c) 1998-2000 Tom Lane
+Copyright (c) 1998-2000 Willem van Schaik
+Copyright (c) 1996-1997 John Bowler
+Copyright (c) 1996-1997 Kevin Bracey
+Copyright (c) 1996-1997 Sam Bushell
+Copyright (c) 1996-1997 Magnus Holmgren
+Copyright (c) 1996-1997 Greg Roelofs
+Copyright (c) 1996-1997 Tom Tanner
+Copyright (c) 1995-1996 Dave Martindale
+Copyright (c) 1995-1996 Paul Schmidt
+Copyright (c) 1995-1996 Tim Wegner
+Libpng AND libpng-2.0
+https://download.sourceforge.net/libpng/libpng-1.6.47.tar.xz
+https://github.com/qt/qtbase/tree/v6.8.3/src/3rdparty/libpng
+
+Freetype 2 - zlib 2.13.3
+Copyright (C) 1995-2023 Jean-loup Gailly and Mark Adler
+Zlib
+https://download.savannah.gnu.org/releases/freetype/freetype-2.13.3.tar.gz
+https://github.com/qt/qtbase/tree/v6.8.3/src/3rdparty/freetype
+
+Freetype 2 - Bitmap Distribution Format (BDF) support 2.13.3
+Copyright (c) 2000 Computing Research Labs, New Mexico State University
+Copyright (c) 2001-2014 Francesco Zappa Nardelli
+MIT
+https://download.savannah.gnu.org/releases/freetype/freetype-2.13.3.tar.gz
+https://github.com/qt/qtbase/tree/v6.8.3/src/3rdparty/freetype
+
+Freetype 2 - Portable Compiled Format (PCF) support 2.13.3
+Copyright (c) 2001, 2012 David Turner, Robert Wilhelm, and Werner Lemberg
+Copyright (c) 2000-2014 Francesco Zappa Nardelli
+Copyright (c) 1990, 1994, 1998 The Open Group
+MIT AND MIT-open-group
+https://download.savannah.gnu.org/releases/freetype/freetype-2.13.3.tar.gz
+https://github.com/qt/qtbase/tree/v6.8.3/src/3rdparty/freetype
+
+Freetype 2 2.13.3
+Copyright (c) 2007-2014 Adobe Systems Incorporated
+Copyright (c) 2004-2024 Albert Chin-A-Young
+Copyright (c) 2018-2024 Armin Hasitzka, David Turner, Robert Wilhelm, and Werner Lemberg
+Copyright (c) 2000 Computing Research Labs, New Mexico State University
+Copyright (c) 1996-2024 David Turner, Robert Wilhelm, Dominik Röttsches, and Werner Lemberg
+Copyright (c) 2004-2024 David Turner, Robert Wilhelm, Werner Lemberg and George Williams
+Copyright (c) 2022-2024 David Turner, Robert Wilhelm, Werner Lemberg, and Moazin Khatti
+Copyright (c) 2008-2024 David Turner, Robert Wilhelm, Werner Lemberg, and suzuki toshiya
+Copyright (c) 2003-2024 David Turner, Robert Wilhelm, and Werner Lemberg
+Copyright (c) 2005-2024 David Turner
+Copyright (c) 2007-2024 Derek Clegg and Michael Toftdal
+Copyright (c) 2007 Dmitry Timoshkov for Codeweavers
+Copyright (c) 2001-2015 Francesco Zappa Nardelli
+Copyright (c) 2005, 2007, 2008, 2013 George Williams
+Copyright (c) 2013-2024 Google, Inc. Google Author(s) Behdad Esfahbod and Stuart Gill
+Copyright (c) 2013-2022 Google, Inc.
+Copyright (c) 2003 Huw D M Davies for Codeweavers
+Copyright (c) 2010-2024 Joel Klinghed
+Copyright (c) 1996-2024 Just van Rossum, David Turner, Robert Wilhelm, and Werner Lemberg
+Copyright (c) 2003-2024 Masatake YAMATO and Redhat K.K.
+Copyright (c) 2004-2024 Masatake YAMATO, Redhat K.K, David Turner, Robert Wilhelm, and Werner Lemberg
+Copyright (c) 2019-2024 Nikhil Ramakrishnan, David Turner, Robert Wilhelm, and Werner Lemberg
+Copyright (c) 2009-2024 Oran Agra and Mickey Gabel
+Copyright (c) 2007-2024 Rahul Bhalerao <rahul.bhalerao@redhat.com>
+Copyright (c) 2002-2024 Roberto Alameda
+Copyright (c) 2015-2024 Werner Lemberg
+Copyright (c) 2004-2024 suzuki toshiya, Masatake YAMATO, Red Hat K.K., David Turner, Robert Wilhelm, and Werner Lemberg
+Copyright (c) 2019 nyorain
+Copyright (c) 2022-2024 David Turner, Robert Wilhelm, Werner Lemberg, George Williams, and Dominik Röttsches
+Copyright (C) 2009, 2023  Red Hat, Inc.
+FTL OR GPL-2.0-only
+https://download.savannah.gnu.org/releases/freetype/freetype-2.13.3.tar.gz
+https://github.com/qt/qtbase/tree/v6.8.3/src/3rdparty/freetype
+
+HarfBuzz-NG 10.4.0
+Copyright © 2010-2022  Google, Inc.
+Copyright © 2015-2020  Ebrahim Byagowi
+Copyright © 2019,2020  Facebook, Inc.
+Copyright © 2012,2015  Mozilla Foundation
+Copyright © 2011  Codethink Limited
+Copyright © 2008,2010  Nokia Corporation and/or its subsidiary(-ies)
+Copyright © 2009  Keith Stribley
+Copyright © 2011  Martin Hosken and SIL International
+Copyright © 2007  Chris Wilson
+Copyright © 2005,2006,2020,2021,2022,2023  Behdad Esfahbod
+Copyright © 2004,2007,2008,2009,2010,2013,2021,2022,2023  Red Hat, Inc.
+Copyright © 1998-2005  David Turner and Werner Lemberg
+Copyright © 2016  Igalia S.L.
+Copyright © 2022  Matthias Clasen
+Copyright © 2018,2021  Khaled Hosny
+Copyright © 2018,2019,2020  Adobe, Inc
+Copyright © 2013-2015  Alexei Podtelezhnikov
+MIT
+https://github.com/harfbuzz/harfbuzz/releases/tag/10.4.0
+https://github.com/qt/qtbase/tree/v6.8.3/src/3rdparty/harfbuzz-ng
+
+Mipmap generator for D3D12 0aa79bad78992da0b6a8279ddb9002c1753cb849
+Copyright (c) 2015 Microsoft
+MIT
+https://github.com/microsoft/DirectX-Graphics-Samples
+https://github.com/qt/qtbase/tree/v6.8.3/src/gui/rhi
+
+OpenGL Headers Revision 27684
+Copyright (c) 2013-2014 The Khronos Group Inc.
+MIT
+https://www.khronos.org/
+https://github.com/qt/qtbase/tree/v6.8.3/src/gui/opengl
+
+OpenGL ES 2 Headers Revision 27673
+Copyright (c) 2013-2014 The Khronos Group Inc.
+MIT
+https://www.khronos.org/
+https://github.com/qt/qtbase/tree/v6.8.3/src/gui/opengl
+
+Anti-aliasing rasterizer from FreeType 2
+Copyright 2000-2016 by David Turner, Robert Wilhelm, and Werner Lemberg.
+FTL OR GPL-2.0-only
+http://www.freetype.org
+https://github.com/qt/qtbase/tree/v6.8.3/src/gui/painting
+
+Smooth Scaling Algorithm
+Copyright (C) 2004, 2005 Daniel M. Duley.
+(C) Carsten Haitzler and various contributors.
+(C) Willem Monsuwe <willem@stack.nl>
+BSD-2-Clause AND Imlib2
+https://github.com/qt/qtbase/tree/v6.8.3/src/gui/painting
+
+X Server helper
+Copyright (c) 1987, 1988 X Consortium
+Copyright 1987, 1988 by Digital Equipment Corporation, Maynard, Massachusetts.
+X11 AND HPND
+https://www.x.org/
+https://github.com/qt/qtbase/tree/v6.8.3/src/gui/painting
+
+Adobe Glyph List For New Fonts 1.7
+Copyright 2002, 2003, 2005, 2006, 2008, 2010, 2015 Adobe Systems
+BSD-3-Clause
+https://github.com/adobe-type-tools/agl-aglfn
+https://github.com/qt/qtbase/tree/v6.8.3/src/gui/text
+
+Vulkan Memory Allocator 3.0.1
+Copyright (c) 2017-2024 Advanced Micro Devices, Inc. All rights reserved.
+MIT
+https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator
+https://github.com/qt/qtbase/tree/v6.8.3/src/3rdparty/VulkanMemoryAllocator
+
+WebGradients
+Copyright (c) 2017 itmeo
+MIT
+https://webgradients.com/
+https://github.com/qt/qtbase/tree/v6.8.3/util/gradientgen
+
+sRGB color profile icc file
+Copyright International Color Consortium, 2015
+LicenseRef-ICC-License
+http://www.color.org/
+https://github.com/qt/qtbase/tree/v6.8.3/src/3rdparty/icc
+
+D3D12 Memory Allocator f128d39b7a95b4235bd228d231646278dc6c24b2
+Copyright (c) 2019-2022 Advanced Micro Devices, Inc. All rights reserved.
+MIT
+https://github.com/GPUOpen-LibrariesAndSDKs/D3D12MemoryAllocator
+https://github.com/qt/qtbase/tree/v6.8.3/src/3rdparty/D3D12MemoryAllocator
+
+MD4C 0.5.2
+Copyright © 2016-2024 Martin Mitáš
+MIT
+https://github.com/mity/md4c/releases/tag/release-0.5.2
+https://github.com/qt/qtbase/tree/v6.8.3/src/3rdparty/md4c
+
+Data Compression Library (zlib) 1.3.1
+(C) 1995-2024 Jean-loup Gailly and Mark Adler
+Zlib
+https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz
+https://github.com/qt/qtbase/tree/v6.8.3/src/3rdparty/zlib
+
+Vulkan API Registry 1.3.223
+Copyright (c) 2015-2022 The Khronos Group Inc.
+Apache-2.0 OR MIT
+https://www.khronos.org/
+https://github.com/qt/qtbase/tree/v6.8.3/src/gui/vulkan
+
+Wintab API
+Copyright 1991-1998 by LCS/Telegraphics.
+LicenseRef-Lcs-Telegraphics
+https://github.com/qt/qtbase/tree/v6.8.3/src/3rdparty/wintab
+
+## qtsvg
+
+XSVG
+Copyright 2002 USC/Information Sciences Institute
+HPND-sell-variant
+https://github.com/qt/qtsvg/tree/v6.8.3/src/svg

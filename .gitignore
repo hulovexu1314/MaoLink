@@ -1,0 +1,15 @@
+/build-native/
+/dist/
+/compat-upstream/*.exe
+/compat-upstream/geo/
+/.vs/
+/.idea/
+*.user
+*.p12
+*.jks
+*.keystore
+*.apk
+*.aab
+*.log
+*.dpapi
+local.properties

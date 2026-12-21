@@ -1,0 +1,221 @@
+package io.maolink.app;
+
+import android.graphics.*;
+import android.graphics.drawable.GradientDrawable;
+import android.view.*;
+import android.widget.*;
+import org.json.JSONObject;
+import static android.view.ViewGroup.LayoutParams.*;
+import static io.maolink.app.Palette.*;
+import static io.maolink.app.Util.*;
+
+final class Overview extends Ui {
+    private TextView time,rx,tx,total,node;
+    private Plot down,up;
+    private TextView latency;
+    private ImageView nodeIcon;
+    private String displayed="";
+    private long nextProbe;
+    private boolean probing;
+    Overview(MainActivity a) { super(a); }
+
+    @Override void build() {
+        page();
+        Core core=app.core;
+        boolean strict=!state.optBoolean("allowDirectFallback",false);
+        boolean vpn=status==App.ON && core!=null ? core.vpn : strict || state.optBoolean("vpn",true);
+        boolean empty=profile==null;
+        JSONObject account=empty?Subscriptions.accountWithoutProfile(state):null;
+        String label=empty?"添加第一份订阅":new String[]{"尚未连接","正在连接…",vpn?"VPN 已连接":"本地代理已启用","正在断开…"}[status];
+        String call=empty?"导入订阅":new String[]{"点击连接","取消连接","断开连接","请稍候"}[status];
+        if (account!=null) {
+            label=app.subs.pending.equals(account.optString("id"))?"正在同步节点":"猫猫云已登录";
+            call="查看账号";
+        }
+        FrameLayout hero=new FrameLayout(a); hero.setBackground(panel()); hero.setClipToOutline(true);
+        add(body,hero,MATCH_PARENT,170,0,0,4,0,0);
+        hero.addView(new Waves(),new FrameLayout.LayoutParams(MATCH_PARENT,MATCH_PARENT));
+        LinearLayout content=row();
+        content.setPadding(dp(17),0,dp(14),0); hero.addView(content,new FrameLayout.LayoutParams(MATCH_PARENT,MATCH_PARENT));
+        LinearLayout main=column(); fill(content,main);
+        TextView h=one(t(label),21,p.ink,true);
+        h.setAutoSizeTextTypeUniformWithConfiguration(14,21,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        put(main,h,0); h.setHeight(dp(32));
+        if (empty) {
+            hint(main,account!=null?"同步账号配置后即可连接。":"导入后即可选择节点与连接方式。");
+        } else {
+            LinearLayout timing=actions(main,10);
+            add(timing,icon("Clock3",16,p.muted),16,16); space(timing,6);
+            time=one("00:00:00",14,p.muted,false); fill(timing,time);
+            if (state.optBoolean("terminalEnabled")) {
+                LinearLayout port=actions(main,3);
+                add(port,icon("Smartphone",16,p.muted),16,16); space(port,6);
+                String address=endpoint(state.optInt("port",10090));
+                add(port,one(address,13,p.muted,false),WRAP_CONTENT,32); space(port,6);
+                add(port,icon("Copy",15,p.accent),15,15);
+                click(port,()->a.copyText(address)); port.setContentDescription("复制本地地址 "+address);
+            }
+        }
+        LinearLayout power=column(); power.setGravity(Gravity.CENTER_HORIZONTAL);
+        FrameLayout rim=new FrameLayout(a);
+        GradientDrawable circle=bg(alpha(p.white,123),50);
+        circle.setStroke(dp(1),alpha(Color.WHITE,190)); rim.setBackground(circle);
+        ImageView key=icon(account!=null?"Cat":empty?"Plus":"Power",37,p.onAccent); pad(key,22,22);
+        GradientDrawable d=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{blend(p.solid,Color.WHITE,.18f),blend(p.solid,0xff271987,.22f)});
+        d.setCornerRadius(dp(48)); key.setBackground(d);
+        key.setElevation(dp(4)); key.setOutlineAmbientShadowColor(p.solid); key.setOutlineSpotShadowColor(p.solid);
+        rim.addView(key,new FrameLayout.LayoutParams(dp(80),dp(80),Gravity.CENTER));
+        add(power,rim,96,96); add(power,center(t(call),13,p.ink,false),MATCH_PARENT,23,0,0,5,0,0);
+        power.setContentDescription(t(call));
+        click(power,()->{
+            if (account!=null) a.showAccount(account);
+            else if (empty) a.tab(MainActivity.SUBS);
+            else if (app.status==App.OFF) a.connect();
+            else if (app.status!=App.STOPPING) MaoVpn.stop(app);
+        });
+        add(content,power,112,WRAP_CONTENT);
+
+        if (!empty) {
+            LinearLayout chosen=card(body,11,13,12), r=actions(chosen,0);
+            String name=profile.selected(sub);
+            nodeIcon=flag(name); add(r,nodeIcon,40,40); space(r,10);
+            LinearLayout n=column(); fill(r,n);
+            node=one(name.isEmpty()?t("自动选择"):name,15,p.ink,true);
+            put(n,node,0);
+            put(n,one(sub.optString("name")+"  ·  "+profile.group(sub),12,p.muted,false),4);
+            space(r,6);
+            LinearLayout tail=column(); tail.setGravity(Gravity.END);
+            latency=one("—",13,p.muted,true);
+            put(tail,latency,0);
+            put(tail,one(t("切换节点"),12,p.accent,false),3);
+            add(r,tail,WRAP_CONTENT,WRAP_CONTENT);
+            add(r,icon("ChevronRight",18,p.accent),18,18);
+            click(r,()->a.tab(MainActivity.NODES));
+        }
+        LinearLayout modes=card(body,11,14,12);
+        String[] note={"按订阅与自定义规则分流","全部流量经过所选代理组","全部流量直接连接"};
+        int mode=index(MODES,strict?"global":state.optString("mode","rule"));
+        section(modes,"Waypoints","路由模式",note[mode],
+                "规则模式按分流规则依次匹配。全局模式将请求交给当前代理组，直连模式不使用远端代理。");
+        put(modes,segments(MODE_NAMES,mode,k->app.mode(MODES[k])),9);
+        space(modes,12); rule(modes,0); space(modes,11);
+        section(modes,"Cable","连接方式",vpn?"接管设备网络":"仅供手动配置代理的应用使用",
+                "VPN 通过系统授权接管设备流量。仅本地端口会开启 HTTP 与 SOCKS5 监听，需在其他应用中填写本机代理地址。切换前请断开。");
+        put(modes,segments(new String[]{"VPN 模式","仅本地端口"},vpn?0:1,
+                k->{if (strict && k!=0) app.toast("严格防泄漏需要 VPN 模式");
+                    else off(()->app.edit(true,null,"vpn",k==0));}),9);
+
+        LinearLayout stats=card(body,11,14,12);
+        LinearLayout title=actions(stats,0);
+        fill(title,text(t("本次用量"),14,p.ink,true));
+        total=one("0 B",14,p.ink,true); add(title,total,WRAP_CONTENT,WRAP_CONTENT);
+        add(title,icon("ChevronRight",17,p.muted),17,17);
+        click(title,()->a.open("本机流量统计"));
+        LinearLayout r=actions(stats,9);
+        rx=meter(r,p.green,"ArrowDown","下载"); down=new Plot(p.green); add(r,down,0,34,1,8,0,0,0);
+        r=actions(stats,5);
+        tx=meter(r,p.accent,"ArrowUp","上传"); up=new Plot(p.accent); add(r,up,0,34,1,8,0,0,0);
+        TextView tools=center(t("网站测试与 IP")+"   ›",14,p.accent,false);
+        add(body,tools,MATCH_PARENT,45,0,0,4,0,0);
+        click(tools,()->a.open("网站测试与 IP"));
+    }
+    private void section(LinearLayout parent,String icon,String title,String hint,String help) {
+        LinearLayout r=actions(parent,0);
+        add(r,icon(icon,19,p.accent),19,19); space(r,7);
+        add(r,text(t(title),14.5f,p.ink,true),WRAP_CONTENT,WRAP_CONTENT); space(r,5);
+        add(r,icon("CircleHelp",15,p.accent),15,15); space(r,9);
+        TextView note=one(hint,11.5f,p.muted,false); note.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        fill(r,note); click(r,()->info(title,help));
+    }
+    private TextView meter(LinearLayout r,int color,String glyph,String label) {
+        add(r,icon(glyph,16,color),16,16); space(r,4);
+        add(r,one(t(label),12,p.muted,false),WRAP_CONTENT,WRAP_CONTENT);
+        TextView rate=one("0 B/s",14,p.ink,true);
+        add(r,rate,91,WRAP_CONTENT,0,7,0,0,0); return rate;
+    }
+    private String currentNode() {
+        String selected=profile.selected(sub);
+        return profile.protocols.containsKey(selected) ? selected : app.traffic.current;
+    }
+    private void updateLatency() {
+        Core engine=app.core;
+        if (app.status!=App.ON || engine==null || profile!=app.profile || a.screen!=this || app.observer!=a) return;
+        String name=currentNode();
+        if (!name.equals(displayed)) {
+            displayed=name;
+            nextProbe=0;
+            node.setText(name.isEmpty()?t("自动选择"):name);
+            ImageView icon=flag(name);
+            nodeIcon.setImageDrawable(icon.getDrawable());
+            nodeIcon.setColorFilter(icon.getColorFilter());
+            nodeIcon.setPadding(icon.getPaddingLeft(),icon.getPaddingTop(),icon.getPaddingRight(),icon.getPaddingBottom());
+            latency.setText("—");
+            latency.setTextColor(p.muted);
+        }
+        long now=android.os.SystemClock.elapsedRealtime();
+        if (probing || now<nextProbe || !profile.protocols.containsKey(name) ||
+                state.optString("mode").equals("direct")) return;
+        probing=true; nextProbe=now+30000;
+        if (latency.getText().toString().equals("—")) latency.setText("测速中");
+        app.probes.execute(()->{
+            int ms=engine.delay(name);
+            app.ui(()->{
+                probing=false;
+                if (app.core!=engine || app.status!=App.ON || a.screen!=this || !name.equals(currentNode())) return;
+                latency.setText(ms>0?ms+" ms":"超时");
+                latency.setTextColor(ms>0?p.good:p.red);
+            });
+        });
+    }
+    @Override void tick() {
+        if (time!=null) time.setText(duration(app.traffic.seconds()));
+        if (node!=null) updateLatency();
+        long[][] series=app.traffic.series();
+        rx.setText(fmt(series[0][39])+"/s"); tx.setText(fmt(series[1][39])+"/s");
+        total.setText(fmt(series[2][0]+series[2][1]));
+        down.update(series[0]); up.update(series[1]);
+    }
+    private final class Waves extends View {
+        final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        Waves() { super(a); }
+        @Override protected void onDraw(Canvas canvas) {
+            float cx=getWidth()-dp(70),cy=getHeight()*.42f;
+            paint.setShader(new RadialGradient(cx,cy,dp(174),alpha(p.solid,p.dark?95:62),
+                    alpha(p.solid,0),Shader.TileMode.CLAMP));
+            paint.setStyle(Paint.Style.FILL);
+            canvas.drawRect(0,0,getWidth(),getHeight(),paint);
+            paint.setShader(null); paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(dp(1)*.7f);
+            for (int i=0;i<5;i++) {
+                paint.setColor(alpha(p.accent,44-i*7)); canvas.drawCircle(cx,cy,dp(70+i*24),paint);
+            }
+        }
+    }
+    private final class Plot extends View {
+        private final int color;
+        private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path=new Path();
+        private long[] values=new long[40];
+        Plot(int color) { super(a); this.color=color; }
+        void update(long[] next) { values=next; invalidate(); }
+        @Override protected void onDraw(Canvas canvas) {
+            float w=getWidth()-dp(5), h=getHeight()-dp(4);
+            long peak=1; for (long n:values) peak=Math.max(peak,n);
+            path.reset(); float prev=0;
+            for (int i=0;i<values.length;i++) {
+                float x=w*i/39f, y=h-(h-dp(4))*values[i]/peak;
+                if (i==0) path.moveTo(0,y);
+                else path.cubicTo(x-w/78f,prev,x-w/78f,y,x,y);
+                prev=y;
+            }
+            paint.setShader(null); paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(dp(1.7f));
+            paint.setColor(color); canvas.drawPath(path,paint);
+            path.lineTo(w,h); path.lineTo(0,h); path.close();
+            paint.setStyle(Paint.Style.FILL);
+            paint.setShader(new LinearGradient(0,0,0,h,alpha(color,94),alpha(color,10),Shader.TileMode.CLAMP));
+            canvas.drawPath(path,paint);
+            paint.setShader(null); paint.setColor(alpha(color,64)); canvas.drawCircle(w,prev,dp(4.3f),paint);
+            paint.setColor(color); canvas.drawCircle(w,prev,dp(2.6f),paint);
+        }
+    }
+}

@@ -1,0 +1,87 @@
+/* Color overrides only. Both schemes share the geometry in theme.qss. */
+QWidget {color:#edf0fb;}
+QScrollArea, QScrollArea>QWidget, QWidget#canvas, QWidget#settingsHeader {background:#171a27;}
+QWidget#entry, QFrame[role="white"], QScrollArea#loginScroll, QScrollArea#loginScroll>QWidget {background:#1c2030;}
+QFrame[role="sidebar"] {background:#1d2131;border-right-color:#30364a;}
+QFrame[role="card"],QFrame[role="smart"] {background:#222638;border-color:#34394e;}
+QFrame[role="smart"] {border-color:#484471;}
+QFrame[role="rule"] {background:#383d51;}
+QFrame[role="seg"] {background:#181c2b;}
+QFrame[role="band"] {background:#2c3047;}
+QLabel[role="muted"] {color:#a8b0c7;}
+QFrame[role="online"] {border-color:#21544d;background:#38dbb1;}
+QFrame[role="offline"] {border-color:#42495c;background:#9da7c1;}
+QLabel[role="downloadMark"] {color:#38dbb1;}
+QLabel[role="uploadMark"] {color:rgb(176,162,255);}
+QLabel[role="small"] {color:#9da7c1;}
+QLabel[role="selectedName"] {color:#c9beff;}
+QLabel[settingsCurrent="true"] {color:#c9beff;}
+QLabel[role="latency"] {color:#63e4bc;}
+QLabel[role="tile"] {background:#353259;}
+QLabel[role="warning"] {background:#443622;color:#ffda8a;}
+QLabel[role="tip"] {background:#32314f;color:#c9beff;}
+QLabel[role="chip"] {background:#30364b;color:#bec7df;}
+QLabel[role="ok"] {background:#183e39;color:#7ae7c3;}
+QLabel#toast {background:#3b405c;color:white;}
+QPushButton, QToolButton {color:#bcafff;}
+QPushButton:hover {color:#e2dcff;background:#33324e;}
+QPushButton[role="help"]:hover,QPushButton[role="help"]:focus {background:#43406f;}
+QPushButton[role="primary"] {background:#6756ec;color:white;}
+QPushButton[role="primary"]:hover {background:#7565f2;color:white;}
+QPushButton[role="subtle"] {background:#353259;color:#c4b9ff;}
+QPushButton[role="subtle"]:hover {background:#43406f;}
+QPushButton[role="nav"] {color:#bbc5de;}
+QPushButton[role="current"] {background:#383361;color:#ccc2ff;}
+QPushButton[role="chosen"],QPushButton[role="option"] {color:#b4bdd6;}
+QFrame[role="seg"] QPushButton:checked {background:#393657;color:#c9bfff;}
+QPushButton[role="cap"]:hover {background:#30364b;}
+QPushButton#close:hover {background:#852f46;}
+QPushButton[role="node"] {background:#222638;border-color:#34394e;}
+QPushButton[role="node"]:hover {border-color:#8f82ef;}
+QPushButton[role="selected"] {background:#353156;border-color:#a092ff;}
+QPushButton:disabled,QPushButton[role="subtle"]:disabled,QPushButton[role="primary"]:disabled {background:#2a2f42;color:#929cb7;}
+QFrame#route QPushButton:disabled:!checked,QFrame#mode QPushButton:disabled:!checked {background:transparent;color:#929cb7;}
+QFrame#route QPushButton:checked,QFrame#mode QPushButton:checked,
+QFrame#route QPushButton:checked:disabled,QFrame#mode QPushButton:checked:disabled {background:#6756ec;color:white;}
+QLineEdit,QTextEdit,QPlainTextEdit,QComboBox,QSpinBox,QTimeEdit {background:#191d2d;color:#edf0fb;border-color:#3d455e;selection-background-color:#6756ec;selection-color:white;}
+QLineEdit:focus,QTextEdit:focus,QPlainTextEdit:focus,QComboBox:focus,QSpinBox:focus,QTimeEdit:focus {border-color:#9d90fe;}
+QLineEdit:disabled,QTextEdit:disabled,QPlainTextEdit:disabled,QComboBox:disabled,QSpinBox:disabled,QTimeEdit:disabled {background:#252a3b;color:#a8b0c7;}
+QComboBox QAbstractItemView {background:#24283b;color:#edf0fb;selection-background-color:#423c71;selection-color:#e3deff;}
+QScrollBar::handle:vertical {background:#464d64;}
+QMenu {background:#222638;color:#edf0fb;border-color:#383d51;}
+QMenu::item:selected {background:#3b3765;color:#d2caff;}
+QToolTip {background:#383e59;color:white;}
+#maolinkServices QPushButton[role="serviceTab"] {color:#bbc5de;}
+#maolinkServices QPushButton[role="serviceTab"]:hover {background:#30364b;color:#edf0fb;}
+#maolinkServices QPushButton[role="serviceTab"]:checked {background:#383361;color:#ccc2ff;}
+#maolinkServices QPushButton[role="danger"] {background:#4c2936;color:#ffacba;}
+#maolinkServices QPushButton[role="danger"]:hover {background:#633446;}
+#maolinkServices QLabel[role="servicePill"] {background:#383361;color:#ccc2ff;}
+#maolinkServices QLabel[role="amount"] {color:#c1b5ff;}
+#maolinkServices QLabel[role="paragraph"] {color:#c7cee3;}
+#maolinkServices QFrame#serviceTabs {background:#222638;border-color:#34394e;}
+#maolinkServices QFrame#message {background:#1a1e2f;}
+#maolinkServices QLabel[role="serviceStatus"] {background:#32314f;color:#c9beff;}
+#maolinkServices QLabel[role="serviceStatus"][failure="true"] {background:#4c2936;color:#ffacba;}
+QWidget#root[glass="true"] QFrame[role="sidebar"],QWidget#root[glass="true"] QFrame[role="white"] {
+    background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 rgba(39,44,67,214),stop:0.61 rgba(23,26,45,179),stop:1 rgba(22,26,41,204));
+}
+QWidget#root[glass="true"] QFrame[role="sidebar"] {border-right-color:rgba(202,218,255,45);}
+QWidget#root[glass="true"] QFrame[role="card"], QWidget#root[glass="true"] QFrame[role="smart"],
+QWidget#root[glass="true"] QPushButton[role="node"] {
+    background:qlineargradient(x1:0,y1:0,x2:0.8,y2:1,stop:0 rgba(57,62,90,191),stop:0.55 rgba(34,39,59,181),stop:1 rgba(30,35,56,159));
+    border-color:rgba(189,205,255,42);border-top-color:rgba(216,228,255,83);
+    border-bottom-color:rgba(11,15,35,130);
+}
+QWidget#root[glass="true"] QFrame[role="smart"] {border-top-color:#7770b1;}
+QWidget#root[glass="true"] QPushButton[role="node"]:hover {border-color:#9a90ee;background:rgba(61,68,103,182);}
+QWidget#root[glass="true"] QPushButton[role="selected"] {background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #443e72,stop:1 #373262);}
+QWidget#root[glass="true"] QFrame[role="rule"] {background:rgba(193,207,255,40);}
+QWidget#root[glass="true"] QFrame[role="seg"] {background:rgba(10,15,32,127);}
+QWidget#root[glass="true"] QLabel[role="muted"] {color:#b7c2db;}
+QWidget#root[glass="true"] QLabel[role="small"] {color:#acb8d2;}
+QWidget#root[glass="true"] QLabel[role="chip"] {color:#d5def2;background:rgba(71,80,114,157);}
+QWidget#root[glass="true"] QPushButton[role="current"] {
+    background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #484074,stop:1 #342f58);
+    border-color:#555081;border-top-color:#776fb3;
+}

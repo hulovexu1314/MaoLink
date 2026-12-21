@@ -1,0 +1,51 @@
+MaoLink for Windows x64
+
+Qt 6.8.3
+Copyright (C) The Qt Company Ltd. and other contributors.
+
+MaoLink uses Qt Core, Gui, Widgets, SVG, Concurrent and the Windows platform
+plugin. The portable ZIP uses shared libraries. The standalone Full and Lite
+executables link these Qt modules and the Windows platform plugin statically.
+These Qt components are distributed under GNU LGPL version 3. Read LGPL-3.0.txt
+together with GPL-3.0.txt. Qt-Attributions.txt lists third-party components
+from the corresponding Qt SDK SPDX reports.
+
+In the portable ZIP the DLLs are separate files. To use a compatible modified Qt build, close
+MaoLink and replace the Qt DLLs in the application directory and the platform
+plugin in platforms/. Use a matching Windows x64 ABI. MaoLink permits modifying
+the libraries and reverse engineering to debug those modifications.
+
+Standalone builds use the unmodified Qt 6.8.3 source archives listed below.
+Use build-static-qt.ps1 for the configuration and build flags. To relink the
+desktop program with a modified static Qt 6.8.3 SDK, use the MaoLink source
+tree and run build-standalone.ps1 -QtPrefix <path-to-compatible-SDK> from a
+clean build directory. Supply the matching source and build materials when
+redistributing the static editions. The same permission to modify and debug
+Qt applies to these editions.
+
+https://download.qt.io/archive/qt/6.8/6.8.3/submodules/qtbase-everywhere-src-6.8.3.tar.xz
+https://download.qt.io/archive/qt/6.8/6.8.3/submodules/qtsvg-everywhere-src-6.8.3.tar.xz
+
+Qt Base sources and build instructions
+https://github.com/qt/qtbase/tree/c07c2d5a527a644d36e7853d55132ae38921682f
+https://github.com/qt/qtbase/archive/c07c2d5a527a644d36e7853d55132ae38921682f.zip
+
+Qt SVG sources and build instructions
+https://github.com/qt/qtsvg/tree/c75099a75e81df35e7347a65e301bbf1011831a5
+https://github.com/qt/qtsvg/archive/c75099a75e81df35e7347a65e301bbf1011831a5.zip
+
+Mihomo v1.19.35
+
+The core directory includes MetaCubeX's separate, unmodified Windows x64
+compatible executable. Its GNU GPL version 3 license is in GPL-3.0.txt.
+
+https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.35
+https://github.com/MetaCubeX/mihomo/tree/v1.19.35
+https://github.com/MetaCubeX/mihomo/archive/refs/tags/v1.19.35.zip
+
+Other dependencies
+
+The notices for nlohmann/json and yaml-cpp are in native-export.txt.
+The Lucide and Feather icon notices are in lucide.txt.
+The accompanying Microsoft Visual C++ runtime DLLs are from the x64 release
+redistributable included with Visual Studio. Copyright Microsoft Corporation.

@@ -1,0 +1,824 @@
+{
+  "title": "猫猫云 Windows 5.6.3 / 5.5.6 与 MaoLink 1.0.0 的业务请求差异",
+  "sources": [
+    "C:\\Program Files (x86)\\MAOMAOYUNAPP\\resources\\app.asar（5.6.3）",
+    "MAOMAOYUNAPP\\resources\\app.asar 与 app.asar.unpacked\\main.node（5.5.6）",
+    "MaoLink\\lib\\api.cjs 与 lib\\client.cjs（1.0.0）"
+  ],
+  "scope": "按操作计数，路径复用时区分用途和参数。39 项中包括 29 项已有业务操作、8 项未接入的业务操作以及 2 项地址发现。未计入第三方聊天、外链、Electron 内部 IPC 和本地 mihomo 控制器。",
+  "method": "用虚构用户数据在隔离环境中记录前端组装请求，另核对静态代码。未向云端发请求，未检查实际账号。请求头叠加由主进程代码确认。字段表示客户端使用情况，不代表服务端必填或已接受。",
+  "legend": {
+    "offline": "离线触发并记录到请求",
+    "static": "只由代码确认，未触发真实行为",
+    "not_observed": "未在该版观测到，不等于服务端不存在",
+    "v563": "在 5.6.3 发现、5.5.6 未观测到，MaoLink 缺失",
+    "both": "两版原客户端都观察到，MaoLink 缺失",
+    "base": "MaoLink 已映射同一组方法和字段，可能有值或触发条件差异",
+    "discovery": "MaoLink 单独实现的服务发现步骤",
+    "_time": "匿名毫秒时间戳，无参数名",
+    "sampleConstants": "示例或客户端常量，不含真实账户、设备标识或令牌值",
+    "extraHeaders": "单个渲染层请求设置的业务头，不含主进程通用设备头"
+  },
+  "formContentType": "application/x-www-form-urlencoded; charset=UTF-8",
+  "clientVersion": {
+    "upstream": "5.6.3",
+    "old": "5.5.6",
+    "maoLinkApiVersion": "5.5.6"
+  },
+  "providerHosts": [
+    "maomaoyunapp.oss-cn-beijing.aliyuncs.com",
+    "maomaoyunapp1.oss-cn-beijing.aliyuncs.com",
+    "api.maomaooss.com"
+  ],
+  "deviceFields563": {
+    "headerNames": [
+      "X-Device-Id",
+      "X-Device-Platform",
+      "X-Device-OS-Version",
+      "X-Device-Model",
+      "X-App-Version"
+    ],
+    "optional": [
+      "X-Device-Name"
+    ],
+    "platform": "windows",
+    "excludedHosts": [
+      "crisp.chat",
+      "crisp.help",
+      "aliyuncs.com",
+      "127.0.0.1",
+      "localhost"
+    ],
+    "scope": "主窗口发起的 HTTP(S) 请求，排除域名包含对应子域。未确认服务端是否强制要求。MaoLink 未统一设置。"
+  },
+  "response563": {
+    "account": [
+      "id",
+      "expired",
+      "planName",
+      "conf",
+      "link",
+      "residue",
+      "usedTraffic",
+      "tfPercentage",
+      "days",
+      "code",
+      "token",
+      "transfer_enable",
+      "useTf",
+      "web",
+      "configsNodes",
+      "chatLink",
+      "clash_group_name"
+    ],
+    "profile": [
+      "status",
+      "code",
+      "msg",
+      "data.profile",
+      "data.gen"
+    ],
+    "profileResult": "成功后经 profile:save 交给主进程，使用 clash_group_name，缺省 RULE。缺少 profile 的成功响应触发清理。网络失败、升级提示等异常保留旧配置。配置并不保证是明文 YAML 或订阅链接。",
+    "heartbeat": [
+      "data.heartbeat_seconds",
+      "data.device_manage"
+    ],
+    "deviceList": [
+      "data.devices",
+      "data.max_devices",
+      "data.active_devices",
+      "data.device_manage"
+    ]
+  },
+  "operations": [
+    {
+      "id": "profile",
+      "name": "独立配置同步",
+      "path": "/api/v1/app/profile",
+      "method": "POST",
+      "query": [
+        "time"
+      ],
+      "form": [
+        "token"
+      ],
+      "sampleConstants": {},
+      "extraHeaders": {
+        "X-Profile-Version": "2",
+        "X-App-Version": "5.6.3"
+      },
+      "evidence563": "offline",
+      "evidence556": "not_observed",
+      "maoLink": null,
+      "scope": "v563",
+      "difference": "配置响应读取 data.profile、data.gen。此操作单独带 X-Profile-Version=2 和 X-App-Version=5.6.3。"
+    },
+    {
+      "id": "heartbeat",
+      "name": "设备心跳",
+      "path": "/api/v1/app/device/heartbeat",
+      "method": "POST",
+      "query": [],
+      "form": [
+        "token",
+        "connected"
+      ],
+      "sampleConstants": {
+        "connected": "0 | 1"
+      },
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "not_observed",
+      "maoLink": null,
+      "scope": "v563",
+      "difference": "connected 的 1 和 0 分别表示已连接和未连接。间隔默认 300 秒。"
+    },
+    {
+      "id": "deviceList",
+      "name": "已登录设备列表",
+      "path": "/api/v1/app/device/list",
+      "method": "POST",
+      "query": [],
+      "form": [
+        "token"
+      ],
+      "sampleConstants": {},
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "not_observed",
+      "maoLink": null,
+      "scope": "v563",
+      "difference": "客户端读取 devices、max_devices、active_devices 和 device_manage。"
+    },
+    {
+      "id": "deviceHistory",
+      "name": "设备历史",
+      "path": "/api/v1/app/device/history",
+      "method": "POST",
+      "query": [],
+      "form": [
+        "token",
+        "id"
+      ],
+      "sampleConstants": {},
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "not_observed",
+      "maoLink": null,
+      "scope": "v563",
+      "difference": "id 为所选设备。仅离线记录字段。"
+    },
+    {
+      "id": "deviceKick",
+      "name": "移除设备",
+      "path": "/api/v1/app/device/kick",
+      "method": "POST",
+      "query": [],
+      "form": [
+        "token",
+        "id"
+      ],
+      "sampleConstants": {},
+      "extraHeaders": {},
+      "evidence563": "static",
+      "evidence556": "not_observed",
+      "maoLink": null,
+      "scope": "v563",
+      "difference": "账号设备管理分支为 token、id。另有设备数达到上限时使用 kick_ticket、id 的官方确认分支。只核对字段，未触发移除操作。"
+    },
+    {
+      "id": "deviceOffline",
+      "name": "设备离线",
+      "path": "/api/v1/app/device/offline",
+      "method": "POST",
+      "query": [],
+      "form": [
+        "token"
+      ],
+      "sampleConstants": {},
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "not_observed",
+      "maoLink": null,
+      "scope": "v563",
+      "difference": "退出前主进程还会尝试发送离线通知。"
+    },
+    {
+      "id": "storeRedirect",
+      "name": "进入网页商店",
+      "path": "/api/v1/app/getTempToken",
+      "method": "POST",
+      "query": [],
+      "form": [
+        "token"
+      ],
+      "sampleConstants": {},
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "offline",
+      "maoLink": null,
+      "scope": "both",
+      "difference": "两版原客户端都有此操作，MaoLink 未接入。与账号持久会话分开。"
+    },
+    {
+      "id": "knowledgeDetail",
+      "name": "知识库详情",
+      "path": "/api/v1/app/appknowledge",
+      "method": "GET",
+      "query": [
+        "id",
+        "language"
+      ],
+      "form": [],
+      "sampleConstants": {
+        "language": "zh-CN"
+      },
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "offline",
+      "maoLink": null,
+      "scope": "both",
+      "difference": "与列表共用路径。详情需要文章 id，不带列表的匿名时间戳。"
+    },
+    {
+      "id": "discovery",
+      "name": "候选域名检测",
+      "path": "/api/v1/app/config",
+      "method": "GET",
+      "query": [
+        "time"
+      ],
+      "form": [],
+      "sampleConstants": {},
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "offline",
+      "maoLink": "discovery",
+      "scope": "discovery",
+      "difference": "用于测试候选 API，判断响应是否有 data。不是登录接口。"
+    },
+    {
+      "id": "providers",
+      "name": "候选地址来源",
+      "path": "/android.txt",
+      "method": "GET",
+      "query": [
+        "time"
+      ],
+      "form": [],
+      "sampleConstants": {},
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "offline",
+      "maoLink": "discovery",
+      "scope": "discovery",
+      "difference": "独立于 /api/v1/app/，从返回的 url 数组选择候选地址。"
+    },
+    {
+      "id": "login",
+      "name": "账号登录",
+      "path": "/api/v1/app/applogin",
+      "method": "POST",
+      "query": [
+        "time"
+      ],
+      "form": [
+        "email",
+        "password",
+        "v"
+      ],
+      "sampleConstants": {
+        "v": "5.6.3"
+      },
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "offline",
+      "maoLink": "login",
+      "scope": "base",
+      "difference": "表单 v 从 5.5.6 变为 5.6.3。新版会转义邮箱、密码中的加号等保留字符。MaoLink 已使用 URLSearchParams。成功后新版继续同步 profile。"
+    },
+    {
+      "id": "sync",
+      "name": "账号同步",
+      "path": "/api/v1/app/appsync",
+      "method": "POST",
+      "query": [
+        "time"
+      ],
+      "form": [
+        "token",
+        "v"
+      ],
+      "sampleConstants": {
+        "v": "5.6.3"
+      },
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "offline",
+      "maoLink": "sync",
+      "scope": "base",
+      "difference": "表单 v 从 5.5.6 变为 5.6.3。成功后新版继续同步 profile。"
+    },
+    {
+      "id": "config",
+      "name": "账号配置",
+      "path": "/api/v1/app/config",
+      "method": "GET",
+      "query": [
+        "token"
+      ],
+      "form": [],
+      "sampleConstants": {},
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "offline",
+      "maoLink": "config",
+      "scope": "base",
+      "difference": "查询字段为 token。与域名检测共用路径，不能代替新版 profile。"
+    },
+    {
+      "id": "verify",
+      "name": "发送邮箱验证码",
+      "path": "/api/v1/app/appsendEmailVerify",
+      "method": "POST",
+      "query": [],
+      "form": [
+        "email"
+      ],
+      "sampleConstants": {},
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "offline",
+      "maoLink": "verify",
+      "scope": "base",
+      "difference": ""
+    },
+    {
+      "id": "register",
+      "name": "注册",
+      "path": "/api/v1/app/appregister",
+      "method": "POST",
+      "query": [],
+      "form": [
+        "email",
+        "password",
+        "email_code",
+        "invite_code"
+      ],
+      "sampleConstants": {},
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "offline",
+      "maoLink": "register",
+      "scope": "base",
+      "difference": "invite_code 是邀请码字段。是否必填取决于服务端配置。"
+    },
+    {
+      "id": "forget",
+      "name": "找回密码",
+      "path": "/api/v1/app/appforget",
+      "method": "POST",
+      "query": [],
+      "form": [
+        "email",
+        "email_code",
+        "password"
+      ],
+      "sampleConstants": {},
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "offline",
+      "maoLink": "forget",
+      "scope": "base",
+      "difference": ""
+    },
+    {
+      "id": "plans",
+      "name": "套餐列表",
+      "path": "/api/v1/app/appshop",
+      "method": "GET",
+      "query": [],
+      "form": [],
+      "sampleConstants": {},
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "offline",
+      "maoLink": "plans",
+      "scope": "base",
+      "difference": ""
+    },
+    {
+      "id": "payments",
+      "name": "支付方式",
+      "path": "/api/v1/app/apppaymentmethod",
+      "method": "GET",
+      "query": [],
+      "form": [],
+      "sampleConstants": {},
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "offline",
+      "maoLink": "payments",
+      "scope": "base",
+      "difference": ""
+    },
+    {
+      "id": "notice",
+      "name": "公告列表",
+      "path": "/api/v1/app/appnotice",
+      "method": "GET",
+      "query": [
+        "_time"
+      ],
+      "form": [],
+      "sampleConstants": {},
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "offline",
+      "maoLink": "notice",
+      "scope": "base",
+      "difference": ""
+    },
+    {
+      "id": "knowledge",
+      "name": "知识库列表",
+      "path": "/api/v1/app/appknowledge",
+      "method": "GET",
+      "query": [
+        "language",
+        "_time"
+      ],
+      "form": [],
+      "sampleConstants": {
+        "language": "zh-CN"
+      },
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "offline",
+      "maoLink": "knowledge",
+      "scope": "base",
+      "difference": "5.6.3 根据界面语言选择 zh-CN、en-US、vi-VN 或 fa-IR。MaoLink 固定 zh-CN。"
+    },
+    {
+      "id": "version",
+      "name": "版本检查",
+      "path": "/api/v1/app/appupdate",
+      "method": "POST",
+      "query": [],
+      "form": [
+        "system",
+        "version"
+      ],
+      "sampleConstants": {
+        "system": "windows",
+        "version": "5.6.3"
+      },
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "offline",
+      "maoLink": "version",
+      "scope": "base",
+      "difference": "system=windows。version 从 5.5.6 变为 5.6.3。"
+    },
+    {
+      "id": "alert",
+      "name": "服务消息",
+      "path": "/api/v1/app/appalert",
+      "method": "POST",
+      "query": [],
+      "form": [
+        "token",
+        "lang"
+      ],
+      "sampleConstants": {
+        "lang": "cn"
+      },
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "offline",
+      "maoLink": "alert",
+      "scope": "base",
+      "difference": "5.6.3 取界面语言，MaoLink 固定 cn。"
+    },
+    {
+      "id": "orders",
+      "name": "订单列表",
+      "path": "/api/v1/app/orderfetch",
+      "method": "GET",
+      "query": [
+        "token"
+      ],
+      "form": [],
+      "sampleConstants": {},
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "offline",
+      "maoLink": "orders",
+      "scope": "base",
+      "difference": ""
+    },
+    {
+      "id": "detail",
+      "name": "订单详情",
+      "path": "/api/v1/app/orderdetail",
+      "method": "POST",
+      "query": [
+        "token",
+        "trade_no"
+      ],
+      "form": [],
+      "sampleConstants": {},
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "offline",
+      "maoLink": "detail",
+      "scope": "base",
+      "difference": "POST 的两个字段均在 URL 查询串，表单为空。"
+    },
+    {
+      "id": "coupon",
+      "name": "验证优惠码",
+      "path": "/api/v1/app/couponCheck",
+      "method": "POST",
+      "query": [
+        "time"
+      ],
+      "form": [
+        "code",
+        "plan_id",
+        "token"
+      ],
+      "sampleConstants": {},
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "offline",
+      "maoLink": "coupon",
+      "scope": "base",
+      "difference": ""
+    },
+    {
+      "id": "save",
+      "name": "创建订单",
+      "path": "/api/v1/app/ordersave",
+      "method": "POST",
+      "query": [
+        "time"
+      ],
+      "form": [
+        "period",
+        "plan_id",
+        "token",
+        "coupon_code"
+      ],
+      "sampleConstants": {
+        "period": "month_price"
+      },
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "offline",
+      "maoLink": "save",
+      "scope": "base",
+      "difference": "period 取决于套餐，模拟月付为 month_price。coupon_code 允许为空。"
+    },
+    {
+      "id": "checkout",
+      "name": "结账",
+      "path": "/api/v1/app/checkout",
+      "method": "POST",
+      "query": [
+        "time"
+      ],
+      "form": [
+        "trade_no",
+        "method",
+        "token",
+        "usertoken"
+      ],
+      "sampleConstants": {},
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "offline",
+      "maoLink": "checkout",
+      "scope": "base",
+      "difference": "表单同时包含 token 和 usertoken。未实际支付。"
+    },
+    {
+      "id": "payStatus",
+      "name": "支付状态",
+      "path": "/api/v1/app/checktrade",
+      "method": "POST",
+      "query": [],
+      "form": [
+        "trade_no",
+        "token"
+      ],
+      "sampleConstants": {},
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "offline",
+      "maoLink": "payStatus",
+      "scope": "base",
+      "difference": ""
+    },
+    {
+      "id": "cancel",
+      "name": "取消订单",
+      "path": "/api/v1/app/ordercancel",
+      "method": "POST",
+      "query": [],
+      "form": [
+        "trade_no",
+        "token"
+      ],
+      "sampleConstants": {},
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "offline",
+      "maoLink": "cancel",
+      "scope": "base",
+      "difference": ""
+    },
+    {
+      "id": "invites",
+      "name": "邀请概览",
+      "path": "/api/v1/app/appinvite",
+      "method": "POST",
+      "query": [],
+      "form": [
+        "token"
+      ],
+      "sampleConstants": {},
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "offline",
+      "maoLink": "invites",
+      "scope": "base",
+      "difference": ""
+    },
+    {
+      "id": "newInvite",
+      "name": "生成邀请码",
+      "path": "/api/v1/app/inviteCodeNew",
+      "method": "POST",
+      "query": [],
+      "form": [
+        "token"
+      ],
+      "sampleConstants": {},
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "offline",
+      "maoLink": "newInvite",
+      "scope": "base",
+      "difference": ""
+    },
+    {
+      "id": "inviteList",
+      "name": "邀请明细",
+      "path": "/api/v1/app/invitedetails",
+      "method": "POST",
+      "query": [],
+      "form": [
+        "token"
+      ],
+      "sampleConstants": {},
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "offline",
+      "maoLink": "inviteList",
+      "scope": "base",
+      "difference": ""
+    },
+    {
+      "id": "transfer",
+      "name": "佣金划转",
+      "path": "/api/v1/app/transfer",
+      "method": "POST",
+      "query": [],
+      "form": [
+        "token",
+        "transfer_amount"
+      ],
+      "sampleConstants": {},
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "offline",
+      "maoLink": "transfer",
+      "scope": "base",
+      "difference": ""
+    },
+    {
+      "id": "withdraw",
+      "name": "申请提现",
+      "path": "/api/v1/app/withdraw",
+      "method": "POST",
+      "query": [],
+      "form": [
+        "token",
+        "withdraw_account",
+        "withdraw_method"
+      ],
+      "sampleConstants": {},
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "offline",
+      "maoLink": "withdraw",
+      "scope": "base",
+      "difference": ""
+    },
+    {
+      "id": "tickets",
+      "name": "工单列表",
+      "path": "/api/v1/app/ticket",
+      "method": "GET",
+      "query": [
+        "token"
+      ],
+      "form": [],
+      "sampleConstants": {},
+      "extraHeaders": {},
+      "evidence563": "static",
+      "evidence556": "not_observed",
+      "maoLink": "tickets",
+      "scope": "base",
+      "difference": "5.6.3 存在该请求，但 getTicket 内有 appVersion 必须等于 2.1.9 的判断。在 5.6.3 默认分支没有发出。5.5.6 模拟也未触发，不能保证列表可用。"
+    },
+    {
+      "id": "ticket",
+      "name": "工单详情",
+      "path": "/api/v1/app/ticket",
+      "method": "GET",
+      "query": [
+        "token",
+        "id"
+      ],
+      "form": [],
+      "sampleConstants": {},
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "offline",
+      "maoLink": "ticket",
+      "scope": "base",
+      "difference": ""
+    },
+    {
+      "id": "closeTicket",
+      "name": "关闭工单",
+      "path": "/api/v1/app/ticketClose",
+      "method": "POST",
+      "query": [],
+      "form": [
+        "token",
+        "id"
+      ],
+      "sampleConstants": {},
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "offline",
+      "maoLink": "closeTicket",
+      "scope": "base",
+      "difference": ""
+    },
+    {
+      "id": "saveTicket",
+      "name": "创建工单",
+      "path": "/api/v1/app/ticketSave",
+      "method": "POST",
+      "query": [],
+      "form": [
+        "token",
+        "level",
+        "subject",
+        "message"
+      ],
+      "sampleConstants": {
+        "level": "1"
+      },
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "offline",
+      "maoLink": "saveTicket",
+      "scope": "base",
+      "difference": ""
+    },
+    {
+      "id": "reply",
+      "name": "回复工单",
+      "path": "/api/v1/app/ticketReply",
+      "method": "POST",
+      "query": [],
+      "form": [
+        "token",
+        "message",
+        "id"
+      ],
+      "sampleConstants": {},
+      "extraHeaders": {},
+      "evidence563": "offline",
+      "evidence556": "offline",
+      "maoLink": "reply",
+      "scope": "base",
+      "difference": ""
+    }
+  ]
+}

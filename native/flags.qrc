@@ -1,0 +1,7 @@
+<RCC>
+  <qresource prefix="/flags">
+    <file>flags.png</file>
+    <file>flags.tsv</file>
+    <file alias="LICENSE">licenses/flag-icons.txt</file>
+  </qresource>
+</RCC>

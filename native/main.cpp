@@ -1,0 +1,233 @@
+#include "window.hpp"
+#include "startup.hpp"
+#include "service_mode.hpp"
+#include "package.hpp"
+#ifdef MAOLINK_STANDALONE
+#include "standalone.hpp"
+#endif
+#include <windows.h>
+
+#ifdef MAOLINK_STANDALONE
+namespace {
+bool prepareComponents(QString* error) {
+    // The service installer independently derives this path from the calling
+    // process token and the running desktop image. Never trust a path argument.
+    QFile exe(QCoreApplication::applicationFilePath());
+    QCryptographicHash digest(QCryptographicHash::Sha256);
+    const auto base = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    if (base.isEmpty() || !exe.open(QIODevice::ReadOnly) || !digest.addData(&exe)) {
+        *error = "无法读取客户端或访问本机组件目录。";
+        return false;
+    }
+    ml::package::componentRoot = base + "/bundles/" + QString::fromLatin1(digest.result().toHex());
+    return standalone::prepare(ml::package::root(), error);
+}
+} // namespace
+#endif
+
+int main(int argc, char** argv) {
+    QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
+    QApplication app(argc, argv);
+    app.setApplicationName("MaoLink");
+    app.setApplicationVersion("2.5.3");
+    app.setQuitOnLastWindowClosed(false);
+#ifdef MAOLINK_LITE
+    ml::package::hasSingBox = false;
+#endif
+    if (app.arguments().contains("--self-test")) {
+        // Exercise the deployed Qt plugin, embedded resources, exporter and core.
+        // No login, persisted state, system proxy, TUN or outbound connection.
+        try {
+#ifdef MAOLINK_STANDALONE
+            QTemporaryDir sandbox(QDir::tempPath() + "/MaoLink 独立测试-XXXXXX");
+            if (!sandbox.isValid())
+                return 8;
+            ml::package::componentRoot = sandbox.path() + "/components";
+            const auto root = ml::package::root();
+            if (!standalone::prepare(root) ||
+                QFile::exists(root + "/core/sing-box.exe") != ml::package::hasSingBox ||
+                !QFile::exists(root + "/licenses/Qt-NOTICE.txt"))
+                return 9;
+            QFile broken(root + "/core/geosite.dat");
+            if (!broken.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                return 10;
+            broken.close();
+            if (!standalone::prepare(root) || broken.size() < 1024)
+                return 11;
+#endif
+            ui::style();
+            Window test([](const account::Request&) -> std::string { throw std::runtime_error("offline"); }, true);
+            test.openAtStartup();
+            QApplication::processEvents();
+            if (test.isVisible())
+                return 5;
+            if (QGuiApplication::platformName() == "windows") {
+                auto hwnd = reinterpret_cast<HWND>(test.winId());
+                wchar_t title[64]{};
+                if (!IsWindow(hwnd) || IsWindowVisible(hwnd) || !GetWindowTextW(hwnd, title, 64) ||
+                    QString::fromWCharArray(title) != "MaoLink")
+                    return 6;
+                if (!AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(hwnd),
+                                                   DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
+                    return 12;
+                RECT r{};
+                if (!GetWindowRect(hwnd, &r) ||
+                    SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(r.left + 1, r.top + 1)) != HTTOPLEFT ||
+                    SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(r.right - 2, r.bottom - 2)) != HTBOTTOMRIGHT)
+                    return 13;
+            }
+            test.setAttribute(Qt::WA_DontShowOnScreen);
+            test.show();
+            QApplication::processEvents();
+            if (test.grab().isNull() || test.windowIcon().isNull() || !test.findChild<QPushButton*>("nav-profile"))
+                return 2;
+            test.render(Window::Settings);
+            QApplication::processEvents();
+            for (auto id : {"nav-settings", "settingsSections", "theme", "languageChoice", "startup",
+                            "connectOnLogin", "resumeOnCrash", "closeBehavior", "autoLight", "quit",
+                            "settings-proxy", "settings-rules", "settings-logs", "settings-about"})
+                if (!test.content->findChild<QWidget*>(id))
+                    return 16;
+            test.runtime.sing = true;
+            if (test.chosenCore().singBox() != ml::package::hasSingBox)
+                return 14;
+            test.render(Window::Advanced);
+            const auto choice = test.content->findChild<QComboBox*>("coreChoice");
+            if (!choice || choice->count() != (ml::package::hasSingBox ? 2 : 1))
+                return 15;
+            const auto config = account::importText("anytls://demo-only@127.0.0.1:8443/#Local");
+            if (config.files.count != 1 || config.files.singbox.empty())
+                return 3;
+            ml::Engine().check(config.files.yaml);
+            if (!ml::serviceMode::helperVerified())
+                return 7;
+            if (ml::RuntimeOptions::from(nlohmann::json::object()).allowDirectFallback ||
+                !test.findChild<QWidget*>("allowDirectFallback"))
+                return 17;
+            ml::Engine protectedCore;
+            protectedCore.start(config.files.yaml, 10090, "rule", true, {}, {}, true, {}, false, {}, {}, {}, true,
+                                {}, true); // Validate service policy and kernel configuration only.
+            if (ml::package::hasSingBox) {
+                ml::Engine box;
+                box.setCore({QString::fromLatin1(ml::singBoxVersion), {}, {}});
+                box.start(config.files.yaml, 10090, "rule", false, {}, {}, false, {}, false, {}, {}, {}, true);
+            }
+            // Exercise metadata refresh without requesting a profile or contacting the provider.
+            int calls = 0;
+            auto usage = account::usage(L"https://example.org/", "session-test", [&](const account::Request& req) {
+                ++calls;
+                if (req.url.find(L"/appsync?") == std::wstring::npos ||
+                    req.headers.find(L"X-Device-") != std::wstring::npos ||
+                    req.body.find("connected") != std::string::npos)
+                    throw std::runtime_error("unexpected account request");
+                return R"({"data":{"days":0,"expired_at":1950000000,"tfPercentage":75,"useTf":"5 GB","transfer_enable":"20 GB","token":"test-rotated"}})";
+            });
+            if (calls != 1 || usage.resetDays != L"0" || !usage.usageAt || usage.token != "test-rotated" ||
+                usage.quotaUsed != L"5 GB" || usage.files.count)
+                return 18;
+            test.data = usage;
+            test.accountSource = true;
+            test.render(Window::Profile);
+            auto plan = test.content->findChild<QWidget*>("accountPlan");
+            auto details = test.content->findChild<QWidget*>("accountDetails");
+            if (!plan || !details || !details->isHidden() || plan->isHidden() || !plan->findChild<QWidget*>("quota"))
+                return 19;
+            test.updated = 1700000000000LL;
+            test.base = "https://example.org/";
+            test.network = [](const account::Request&) -> std::string {
+                return R"({"data":{"days":2,"useTf":"6 GB","token":"session-next"}})";
+            };
+            test.refreshUsage(true);
+            test.workers.waitForDone();
+            QApplication::processEvents();
+            if (test.usagePending || test.data.token != "session-next" || test.data.quotaUsed != L"6 GB" ||
+                test.updated != 1700000000000LL || test.data.quotaTotal != L"20 GB")
+                return 21;
+            test.data = config;
+            test.accountSource = false;
+            test.indexNodes();
+            for (bool enabled : {false, true}) {
+                test.terminalEnabled = enabled;
+                test.render(Window::Home);
+                if (bool(test.content->findChild<QWidget*>("overviewPort")) != enabled ||
+                    bool(test.content->findChild<QWidget*>("overviewCopy")) != enabled)
+                    return 20;
+            }
+            test.connectedAt = QDateTime::currentMSecsSinceEpoch();
+            test.liveNode = test.names.first();
+            test.measuredNode = test.liveNode;
+            test.measuredMs = 42;
+            test.render(Window::Home);
+            if (!test.overviewDelay || test.overviewDelay->text() != "42 ms")
+                return 22;
+            test.measuredNode = "old";
+            test.metrics();
+            if (test.overviewDelay->text() == "42 ms")
+                return 23;
+            test.connectedAt = 0;
+            test.data = account::importText("anytls://demo-only@127.0.0.1:8443/#HK01\n"
+                                            "anytls://demo-only@127.0.0.1:8444/#JP01");
+            test.data.routing = mx::Json::parse(R"({"proxy-groups":[
+                {"name":"Main","type":"select","proxies":["HK01","Auto","JP01"]},
+                {"name":"Auto","type":"url-test","proxies":["HK01","JP01"]}]})");
+            test.terms = {"HK01"};
+            test.groupName = "Main";
+            test.autoOn = true;
+            test.indexNodes();
+            auto automatic = test.urlTest("Auto");
+            if (!automatic || test.autoOn || test.selected() != "Auto" || !test.displayed().contains("HK01") ||
+                automatic->nodes != std::vector<std::string>{"JP01"})
+                return 24;
+            test.render(Window::Nodes);
+            if (test.content->findChild<QPushButton*>("smart"))
+                return 25;
+            return 0;
+        } catch (...) {
+            return 4;
+        }
+    }
+    const bool login = app.arguments().size() == 2 && app.arguments().at(1) == ml::startup::autostartArgument;
+    auto lock = CreateMutexW(nullptr, FALSE, L"Local\\MaoLink.Desktop.Cpp.2");
+    if (!lock || GetLastError() == ERROR_ALREADY_EXISTS) {
+        if (!login) {
+            if (auto hwnd = FindWindowW(nullptr, L"MaoLink")) {
+                DWORD_PTR handled = 0;
+                // Ask the existing instance to restore its Qt page, including lightweight mode.
+                if (!SendMessageTimeoutW(hwnd, Window::activationMessage(), 0, 0, SMTO_ABORTIFHUNG, 1500,
+                                         &handled) ||
+                    !handled)
+                    ShowWindowAsync(hwnd, SW_RESTORE); // older versions
+                SetForegroundWindow(hwnd);
+            }
+        }
+        if (lock)
+            CloseHandle(lock);
+        return 0;
+    }
+    ui::style();
+#ifdef MAOLINK_STANDALONE
+    QString error;
+    if (!prepareComponents(&error)) {
+        if (!login)
+            QMessageBox::critical(nullptr, "MaoLink", error);
+        CloseHandle(lock);
+        return 1;
+    }
+#endif
+    int status = 1;
+    try {
+        ml::serviceMode::load();
+        Window window({}, login);
+        window.openAtStartup();
+        status = app.exec();
+        if (window.wantsRelaunch())
+            status = 42;
+    } catch (...) {
+        if (!login)
+            QMessageBox::critical(nullptr, "MaoLink", "启动失败，请检查本机目录权限和解压的程序文件。");
+    }
+    CloseHandle(lock);
+    if (status == 42)
+        return QProcess::startDetached(QCoreApplication::applicationFilePath(), QStringList{}) ? 0 : 1;
+    return status;
+}

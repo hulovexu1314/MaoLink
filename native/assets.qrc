@@ -1,0 +1,8 @@
+<RCC><qresource prefix="/">
+  <file alias="brand.png">assets/brand.png</file>
+  <file alias="space.svg">assets/space.svg</file>
+  <file>icons.json</file>
+  <file>arrow.xpm</file>
+  <file>theme.qss</file>
+  <file>dark.qss</file>
+</qresource></RCC>
