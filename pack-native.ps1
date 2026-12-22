@@ -127,7 +127,8 @@ Add-DistributionFile 'licenses/Qt-NOTICE.txt' (Join-Path $notices 'Qt-NOTICE.txt
 Add-DistributionFile 'licenses/Qt-Attributions.txt' (Join-Path $notices 'Qt-Attributions.txt')
 Add-DistributionFile 'licenses/native-export.txt' (Join-Path $PSScriptRoot '..\native-export\licenses.txt')
 Add-DistributionFile 'licenses/lucide.txt' (Join-Path $PSScriptRoot 'native\licenses\lucide.txt')
-Add-DistributionFile 'README.md' (Join-Path $PSScriptRoot 'README.md')
+# Include the offline Windows guide in the ZIP. The repository homepage uses online screenshots.
+Add-DistributionFile 'README.md' (Join-Path $PSScriptRoot 'docs\windows.md')
 Add-DistributionFile 'subscription-formats.md' (Join-Path $PSScriptRoot 'docs\subscription-formats.md')
 Write-Output "Verified $($inputs.Count) input files for MaoLink $version x64."
 if ($CheckOnly) { return }

@@ -1,6 +1,8 @@
 # MaoLink 2.6.0 · Android
 
-手机端与 [桌面端](../README.md) 共用订阅解析、格式转换、分流策略、图标和常用翻译。Android 端使用原生界面，默认运行内置的 Mihomo v1.19.35，也提供实验性的 Concord v0.1.1+3。最低系统为 Android 9（API 28），目标为 API 36。应用包名为 `io.maolink.app`。
+[简体中文首页](../README.md) · [English overview](../README.en.md) · [Windows 使用指南](../docs/windows.md)
+
+手机端与桌面端共用订阅解析、格式转换、分流策略、图标和常用翻译。Android 端使用原生界面，默认运行内置的 Mihomo v1.19.35，也提供实验性的 Concord v0.1.1+3。最低系统为 Android 9（API 28），目标为 API 36。应用包名为 `io.maolink.app`。
 
 ## 安装
 
