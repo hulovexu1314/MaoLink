@@ -1,5 +1,9 @@
 # MaoLink 2.6.0 · Windows 与 Android
 
+**MaoLink** 是一款适用于 Windows 和 Android 的第三方代理客户端，默认使用 Mihomo 内核。你可以登录猫猫云同步节点、查看套餐用量，也可以通过订阅链接或本地文件导入自己的配置。两端都支持自定义分流和实时流量监控。即使订阅只提供手选节点，也能开启「智能优选」，让 MaoLink 定期比较节点延迟，自动选线。
+
+**MaoLink** is a third-party proxy client for Windows and Android that uses Mihomo by default. Sign in to Maomaoyun to sync your servers and check your data usage, or import your own configuration from a subscription URL or local file. Both platforms support custom routing rules and real-time traffic monitoring. If your subscription only offers manual server selection, you can enable Smart selection to let MaoLink periodically compare latency and switch servers for you.
+
 手机端安装包、VPN 设置与构建步骤见 [Android 版](android/README.md)。下文介绍 Windows x64 版。桌面版是未签名的第三方客户端，使用 C++20 和 Qt 6 Widgets，建议使用 Windows 10 21H1 或更新的 64 位系统。
 
 ## 下载与升级
