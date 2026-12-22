@@ -8,12 +8,14 @@
 
 ## 下载与升级
 
+[下载 MaoLink v2.6.0 · Windows / Android](https://github.com/hulovexu1314/MaoLink/releases/tag/v2.6.0) · [SHA-256 校验文件](https://github.com/hulovexu1314/MaoLink/releases/download/v2.6.0/SHA256SUMS.txt)
+
 Windows 默认使用 **Mihomo**，内置 v1.19.35。开发者选项提供实验性的 [Concord v0.1.1+3](https://github.com/concord-net/concord/releases/tag/v0.1.1%2B3)。单文件版和解压版功能相同。旧版保存的 sing-box 内核选择会被忽略，下次保存网络设置时清除。仍可导入和导出兼容的 sing-box JSON。
 
 | 构建产物 | 使用方法 |
 | --- | --- |
-| `dist/2.6.0-standalone/MaoLink.exe` | 单文件版，直接运行。相同目录下还有 `MaoLink-2.6.0-windows-x64-standalone.zip` 和 `SHA256SUMS.txt`。 |
-| `dist/2.6.0/MaoLink-2.6.0-windows-x64.zip` | 动态 Qt 版，完整解压后运行 `MaoLink/MaoLink.exe`。 |
+| [Windows x64 单文件版](https://github.com/hulovexu1314/MaoLink/releases/download/v2.6.0/MaoLink.exe) | 直接运行 `MaoLink.exe`，也可下载[单文件压缩包](https://github.com/hulovexu1314/MaoLink/releases/download/v2.6.0/MaoLink-2.6.0-windows-x64-standalone.zip)后解压运行。 |
+| [Windows x64 解压版](https://github.com/hulovexu1314/MaoLink/releases/download/v2.6.0/MaoLink-2.6.0-windows-x64.zip) | 动态 Qt 版，完整解压后运行 `MaoLink/MaoLink.exe`。 |
 
 升级前先在托盘选择「退出 MaoLink」。保留 `MaoLink.exe` 文件名，以便开机自启和服务识别程序。新版沿用当前 Windows 用户的订阅和设置。单文件版会在 `%LOCALAPPDATA%\MaoLink\bundles\<程序 SHA-256>` 释放内核、地理库、服务助手和许可证，启动时校验并修复这些文件。
 
@@ -125,7 +127,7 @@ compat-upstream/geo/Country.mmdb
 compat-upstream/geo/geosite.dat
 ```
 
-两个 Windows 构建脚本都会调用 [Concord 下载脚本](scripts/get-concord.ps1)，自动准备并核对固定版本 Windows x64 核心文件的 SHA-256。动态版脚本在缺少 SDK 时下载并校验 Qt 6.8.3。单文件版首次构建还需 Ninja 和 Python，脚本会下载、校验并编译静态 Qt。两个脚本各自构建、运行离线自检并打包到上方列出的目录。
+两个 Windows 构建脚本都会调用 [Concord 下载脚本](scripts/get-concord.ps1)，自动准备并核对固定版本 Windows x64 核心文件的 SHA-256。动态版脚本在缺少 SDK 时下载并校验 Qt 6.8.3。单文件版首次构建还需 Ninja 和 Python，脚本会下载、校验并编译静态 Qt。两个脚本各自构建并运行离线自检，动态版输出到 `dist/2.6.0/`，单文件版输出到 `dist/2.6.0-standalone/`。
 
 ```powershell
 # 动态 Qt 版

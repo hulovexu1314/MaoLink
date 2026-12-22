@@ -4,14 +4,14 @@
 
 ## 安装
 
-在 [发行目录](../dist/2.6.0-android/) 选择一份 APK 即可。两种包使用相同的包名和签名，可以相互覆盖安装。
+在 [GitHub Releases](https://github.com/hulovexu1314/MaoLink/releases/tag/v2.6.0) 选择一份 APK 即可。两种包使用相同的包名和签名，可以相互覆盖安装。
 
 | 安装包 | 适用设备 |
 | --- | --- |
-| [ARM64](../dist/2.6.0-android/MaoLink-2.6.0-android-arm64-v8a.apk) | 大多数近年的 Android 手机 |
-| [通用版](../dist/2.6.0-android/MaoLink-2.6.0-android-universal.apk) | 不确定架构时选择，含 arm64-v8a、armeabi-v7a 和 x86_64 |
+| [ARM64](https://github.com/hulovexu1314/MaoLink/releases/download/v2.6.0/MaoLink-2.6.0-android-arm64-v8a.apk) | 大多数近年的 Android 手机 |
+| [通用版](https://github.com/hulovexu1314/MaoLink/releases/download/v2.6.0/MaoLink-2.6.0-android-universal.apk) | 不确定架构时选择，含 arm64-v8a、armeabi-v7a 和 x86_64 |
 
-本次构建使用本地开发签名，供自行安装验证。校验值见 [SHA256SUMS.txt](../dist/2.6.0-android/SHA256SUMS.txt)。已安装同一签名的 2.5.0 至 2.5.4 时，可以直接覆盖安装。请勿先卸载或清除应用数据，否则会丢失本机订阅、登录状态和设置。
+本次构建使用本地开发签名，供自行安装验证。校验值见 [SHA256SUMS.txt](https://github.com/hulovexu1314/MaoLink/releases/download/v2.6.0/SHA256SUMS.txt)。已安装同一签名的 2.5.0 至 2.5.4 时，可以直接覆盖安装。请勿先卸载或清除应用数据，否则会丢失本机订阅、登录状态和设置。
 
 ## 首次连接与网络保护
 
