@@ -410,11 +410,11 @@ final class Options extends Ui {
             catch (Exception e) { app.toast("未找到浏览器"); }
         });
         rule(c,47);
-        link(c,"BookOpen","开源许可","Mihomo  ·  Concord  ·  Qt Core 6.10.2",()->{
+        link(c,"BookOpen","软件许可","MaoLink  ·  Mihomo  ·  Concord  ·  Qt Core 6.10.2",()->{
             try {
                 String[] files=a.getAssets().list("licenses");
                 if (files==null) return;
-                menu("开源许可",files,-1,k->{
+                menu("软件许可",files,-1,k->{
                     try { info(files[k],str(asset(a,"licenses/"+files[k]))); }
                     catch (Exception ex) { app.toast("许可文件读取失败"); }
                 });

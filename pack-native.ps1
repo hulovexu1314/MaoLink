@@ -118,6 +118,7 @@ while ($pending.Count) {
 }
 
 $notices = Join-Path $PSScriptRoot 'native\licenses'
+Add-DistributionFile 'licenses/MaoLink.txt' (Join-Path $PSScriptRoot 'LICENSE')
 Add-DistributionFile 'licenses/GPL-3.0.txt' (Join-Path $notices 'GPL-3.0.txt') '3972DC9744F6499F0F9B2DBF76696F2AE7AD8AF9B23DDE66D6AF86C9DFB36986'
 Add-DistributionFile 'licenses/LGPL-3.0.txt' (Join-Path $notices 'LGPL-3.0.txt') 'EA7D049C7705DC13AFC202DD18E1827F3484F8212FD3FA7B82FC4A0C363432C9'
 Add-DistributionFile 'licenses/Concord.txt' (Join-Path $notices 'Concord.txt')

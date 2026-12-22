@@ -20,6 +20,7 @@ Copy-Item -LiteralPath "$root\compat-upstream\geo\Country.mmdb","$root\compat-up
 foreach ($name in @('flag-icons','lucide','GPL-3.0','LGPL-3.0','Concord')) {
     Copy-Item -LiteralPath "$shared\licenses\$name.txt" -Destination "$assets\licenses\$name.txt"
 }
+Copy-Item -LiteralPath "$root\LICENSE" -Destination "$assets\licenses\MaoLink.txt"
 Copy-Item -LiteralPath "$root\compat-upstream\LICENSE.mihomo.txt" -Destination "$assets\licenses\Mihomo.txt"
 Copy-Item -LiteralPath "$thirdParty\nlohmann\LICENSE.MIT" -Destination "$assets\licenses\nlohmann-json.txt"
 Copy-Item -LiteralPath "$thirdParty\yaml-cpp-yaml-cpp-0.9.0\LICENSE" -Destination "$assets\licenses\yaml-cpp.txt"

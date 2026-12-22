@@ -20,6 +20,7 @@ set(licenses "${notices}/GPL-3.0.txt" "${notices}/LGPL-3.0.txt" "${notices}/Qt-N
              "${notices}/Qt-Attributions.txt" "${notices}/flag-icons.txt" "${notices}/Concord.txt"
              "${notices}/Wintun.txt")
 set(lucide "${CMAKE_CURRENT_SOURCE_DIR}/native/licenses/lucide.txt")
+set(project_license "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
 set(export_notice "${EXPORT_DIR}/licenses.txt")
 
 set(dir "${CMAKE_CURRENT_BINARY_DIR}/bundle-cores")
@@ -29,11 +30,12 @@ add_custom_command(OUTPUT "${dir}/standalone.rc" "${dir}/standalone_data.hpp"
   COMMAND ${CMAKE_COMMAND} -E make_directory "${stage}/core" "${stage}/licenses"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:MaoLinkService>" "${stage}/"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${inputs} "${stage}/core/"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${project_license}" "${stage}/licenses/MaoLink.txt"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${licenses} "${stage}/licenses/"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${lucide}" "${stage}/licenses/lucide.txt"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${export_notice}" "${stage}/licenses/native-export.txt"
   COMMAND EmbedNative "${stage}" "${dir}"
-  DEPENDS EmbedNative MaoLinkService ${inputs} ${licenses} "${lucide}" "${export_notice}"
+  DEPENDS EmbedNative MaoLinkService ${inputs} "${project_license}" ${licenses} "${lucide}" "${export_notice}"
   VERBATIM)
 target_include_directories(MaoLink PRIVATE "${dir}")
 target_sources(MaoLink PRIVATE native/standalone.cpp "${dir}/standalone.rc" "${dir}/standalone_data.hpp")

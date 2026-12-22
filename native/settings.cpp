@@ -97,10 +97,10 @@ void Window::aboutOptions(QVBoxLayout* body) {
     visit->setAccessibleDescription(bilibili.toString());
     line->addWidget(visit);
     body->addWidget(author);
-    body->addWidget(settingsItem("开源许可", "查看随客户端提供的第三方许可", "BookOpen", "licenses", [this] {
+    body->addWidget(settingsItem("软件许可", "查看 MaoLink 和第三方组件的许可", "BookOpen", "licenses", [this] {
         auto path = ml::package::root() + "/licenses";
         if (!QDir(path).exists() || !QDesktopServices::openUrl(QUrl::fromLocalFile(path)))
-            notify("请在完整发行包的 licenses 目录查看开源许可");
+            notify("请在完整发行包的 licenses 目录查看软件许可");
     }));
 }
 

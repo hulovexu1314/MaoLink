@@ -98,4 +98,8 @@ Windows 和 Android 都依赖仓库外的 `../native-export/` 共享源码，单
 | Windows | C++20、Qt 6 Widgets、CMake | [构建与自检](docs/windows.md#windows-源码构建与自检) · [解压版](build-native.ps1) · [单文件版](build-standalone.ps1) |
 | Android | 原生 Java 界面、JNI、C++ | [构建与签名](android/README.md#在-windows-上构建) · [构建脚本](build-android.ps1) |
 
-第三方组件的许可与再分发说明见 [Qt 和内核许可说明](native/licenses/Qt-NOTICE.txt)及[许可文件目录](native/licenses/)。
+## 许可证
+
+本仓库中 MaoLink 的原创代码和文档采用 [MIT + NO CLAUDE 许可证（MITNC-1.0）](LICENSE)。第 2 条将 Anthropic 及条款中列明的其他主体排除在授权范围之外。
+
+第三方组件沿用各自的许可证。再分发说明见 [Qt 和内核许可说明](native/licenses/Qt-NOTICE.txt)及[许可文件目录](native/licenses/)。

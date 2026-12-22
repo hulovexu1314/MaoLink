@@ -100,4 +100,8 @@ Both platforms require shared source files in `../native-export/` outside this r
 
 The detailed [Windows guide](docs/windows.md) and [Android guide](android/README.md) are in Chinese. The app translates navigation and common controls into English. Some settings and hints remain in Chinese.
 
-See the [Qt and proxy core notices](native/licenses/Qt-NOTICE.txt) and [third-party licenses](native/licenses/) for redistribution details.
+## License
+
+MaoLink’s original code and documentation in this repository are licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). Section 2 excludes Anthropic and the other parties defined there from the license grant.
+
+Third-party components retain their own licenses. See the [Qt and proxy core notices](native/licenses/Qt-NOTICE.txt) and [third-party licenses](native/licenses/) for redistribution details.

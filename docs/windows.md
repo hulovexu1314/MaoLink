@@ -67,7 +67,7 @@ Windows 默认使用 **Mihomo**，内置 v1.19.35。开发者选项提供实验�
 | 分流 | 自定义规则、启停、排序和保存 |
 | 常规 | 主题、语言、开机自启、自动连接、异常退出后重连、关闭方式、轻量模式 |
 | 工具 | 本机流量统计、网站测试与 IP |
-| 应用 | 开发者选项、版本、[作者主页](https://space.bilibili.com/247027649)、开源许可、本机数据、退出程序 |
+| 应用 | 开发者选项、版本、[作者主页](https://space.bilibili.com/247027649)、软件许可、本机数据、退出程序 |
 
 ### 服务模式与直连回退
 
@@ -144,6 +144,8 @@ $p.ExitCode
 
 Windows 的 `native/core_backend.hpp` 和 Android 的 `CoreBackend.java` 负责选择随包内核。Windows 服务只接受内置的两种选择，并独立验证程序摘要。仓库不包含内核二进制、地理库、SDK、签名密钥或发行包。
 
-## 第三方许可
+## 软件许可
 
-在「设置管理 → 应用 → 开源许可」查看本机随包许可。Qt 6.8.3 使用 LGPL v3，Mihomo 使用 GPL v3，Concord 使用 GPL v3 或更高版本。发行包还包含 Qt 第三方组件、nlohmann/json、yaml-cpp、Lucide、Feather 和 flag-icons 的声明。静态版可在干净构建目录中通过 `build-standalone.ps1 -QtPrefix <兼容静态 Qt SDK 路径>` 重新链接。再分发时请一并提供相应源码和构建材料，详见 [Qt 和内核许可说明](https://github.com/hulovexu1314/MaoLink/blob/main/native/licenses/Qt-NOTICE.txt)。
+在「设置管理 → 应用 → 软件许可」查看随包许可。`licenses/MaoLink.txt` 包含 MaoLink 的 MITNC-1.0 许可全文。
+
+Qt 6.8.3 使用 LGPL v3，Mihomo 使用 GPL v3，Concord 使用 GPL v3 或更高版本。发行包还包含 Qt 第三方组件、nlohmann/json、yaml-cpp、Lucide、Feather 和 flag-icons 的声明。静态版可在干净构建目录中通过 `build-standalone.ps1 -QtPrefix <兼容静态 Qt SDK 路径>` 重新链接。再分发时请一并提供相应源码和构建材料，详见 [Qt 和内核许可说明](https://github.com/hulovexu1314/MaoLink/blob/main/native/licenses/Qt-NOTICE.txt)。
