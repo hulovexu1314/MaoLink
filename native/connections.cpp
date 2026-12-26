@@ -1,5 +1,6 @@
 #include "connections.hpp"
 #include "engine.hpp"
+#include "policy.hpp"
 #include "widgets.hpp"
 
 #include <QtConcurrent/QtConcurrentRun>
@@ -15,6 +16,7 @@ enum Field { Destination, Network, Route, Rule, Upload, Download, Fields };
 struct Entry {
     std::string id;
     std::array<QString, Fields> cells;
+    QString host, address, process, payload;
     quint64 upload = 0, download = 0;
     bool operator==(const Entry&) const = default;
 };
@@ -62,8 +64,11 @@ QString destination(const Json& meta) {
     static const QRegularExpression hostName(R"(^[\p{L}\p{M}\p{N}._-]+$)");
     static const QRegularExpression ipAddress(R"(^[A-Fa-f0-9:.]+$)");
     auto host = field(meta, "host");
-    if (!hostName.match(host).hasMatch()) {
-        host = field(meta, "destinationIP");
+    if (host.isEmpty())
+        host = field(meta, "sniffHost");
+    if (!hostName.match(host).hasMatch() || host.contains(':')) {
+        if (!ipAddress.match(host).hasMatch())
+            host = field(meta, "destinationIP");
         if (!ipAddress.match(host).hasMatch())
             return "—";
         if (host.contains(':'))
@@ -95,6 +100,18 @@ QList<Entry> project(const Json& response) {
         }
         const auto& meta = item.contains("metadata") ? item.at("metadata") : empty;
         entry.cells[Destination] = destination(meta);
+        entry.host = field(meta, "host");
+        if (entry.host.isEmpty())
+            entry.host = field(meta, "sniffHost");
+        entry.address = field(meta, "destinationIP");
+        if (entry.address.isEmpty() && (entry.host.contains(':') || entry.host.contains('.')))
+            entry.address = entry.host; // Validated as a literal IP before offering an IP rule.
+        entry.process = field(meta, "process");
+        // Show the match key but never a path, URL, or raw headers.
+        const auto payload = field(item, "rulePayload");
+        static const QRegularExpression safeKey(R"(^[\p{L}\p{M}\p{N}._:-]{1,253}(?:/\d{1,3})?$)");
+        if (safeKey.match(payload).hasMatch())
+            entry.payload = payload;
         const auto network = field(meta, "network").toUpper();
         entry.cells[Network] = network == "TCP" || network == "UDP" ? network : "—";
         QStringList chain;
@@ -109,6 +126,8 @@ QList<Entry> project(const Json& response) {
         const auto rule = field(item, "rule");
         static const QRegularExpression kind(R"(^[a-zA-Z0-9_-]{1,30}$)");
         entry.cells[Rule] = kind.match(rule).hasMatch() ? rule : "—";
+        if (!entry.payload.isEmpty())
+            entry.cells[Rule] += " · " + entry.payload;
         entry.upload = amount(item, "upload");
         entry.download = amount(item, "download");
         entry.cells[Upload] = bytes(entry.upload);
@@ -175,7 +194,7 @@ class Panel final : public QWidget {
     QLabel* status = label("", "muted");
     QLabel* empty = label("", "muted", true);
     QLabel* summary = label("", "strong");
-    QPushButton *refresh, *closeSelected;
+    QPushButton *refresh, *closeSelected, *details;
     bool busy = false, confirming = false;
     QString state = "正在读取连接…";
 
@@ -190,6 +209,7 @@ class Panel final : public QWidget {
         const auto* entry = selected();
         refresh->setEnabled(!busy && !confirming);
         closeSelected->setEnabled(!busy && !confirming && entry && !entry->id.empty());
+        details->setEnabled(!busy && !confirming && entry);
     }
     void updateSummary() {
         const int count = filter->rowCount();
@@ -281,6 +301,85 @@ class Panel final : public QWidget {
             return result;
         }));
     }
+    void inspect() {
+        const auto* item = selected();
+        if (!item || confirming || busy)
+            return;
+        confirming = true;
+        actions();
+        auto* dialog = new QDialog(this);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->setWindowTitle("连接详情");
+        dialog->resize(470, 340);
+        auto* body = column(dialog, 12, 20, 16);
+        auto detail = [body](const QString& title, const QString& text) {
+            auto* value = label("", "muted", true);
+            value->setTextFormat(Qt::PlainText);
+            value->setText(title + "    " + text);
+            value->setTextInteractionFlags(Qt::TextSelectableByMouse);
+            body->addWidget(value);
+        };
+        detail("目标", item->cells[Destination] + "  ·  " + item->cells[Network]);
+        detail("命中规则", item->cells[Rule]);
+        detail("代理链", item->cells[Route]);
+        body->addWidget(rule());
+        body->addWidget(label("从此连接创建规则", "strong"));
+        auto* match = new QComboBox;
+        match->setObjectName("connectionRuleMatch");
+        match->setAccessibleName("匹配范围");
+        match->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        auto addMatch = [&](const char* type, const QString& title, const QString& text) {
+            if (text.isEmpty())
+                return;
+            try {
+                const Json entry = {{"type", type}, {"value", text.toStdString()}, {"target", "PROXY"}};
+                const auto normalized = ml::normalizePolicy({{"rules", Json::array({entry})}});
+                const auto raw = normalized.at("rules").at(0).at("value").get<std::string>();
+                const auto value = QString::fromStdString(raw);
+                match->addItem(title + " · " + value, QStringList{type, value});
+            } catch (const std::runtime_error&) {
+                // A partially populated metadata row may only have one usable match.
+            }
+        };
+        static const QRegularExpression numeric(R"(^[0-9.]+$)");
+        if (!numeric.match(item->host).hasMatch() && !item->host.contains(':')) {
+            addMatch("DOMAIN", "完整域名", item->host);
+            addMatch("DOMAIN-SUFFIX", "域名及子域名", item->host);
+        }
+        if (!item->address.contains('/'))
+            addMatch("IP-CIDR", "单个 IP", item->address);
+        if (!item->process.contains('/') && item->process.endsWith(".exe", Qt::CaseInsensitive))
+            addMatch("PROCESS-NAME", "程序名", item->process);
+        body->addWidget(match);
+        auto* target = new QComboBox;
+        target->setObjectName("connectionRuleTarget");
+        target->setAccessibleName("分流目标");
+        target->addItem("代理", "PROXY");
+        target->addItem("直连", "DIRECT");
+        target->addItem("拒绝", "REJECT");
+        target->addItem("落地代理", "LANDING");
+        body->addWidget(target);
+        body->addWidget(label(match->count() ? "将加入自定义规则首位，仅在规则模式生效。"
+                                             : "此连接没有可用的域名、IP 或程序名。", "muted", true));
+        auto* bar = row();
+        body->addLayout(bar);
+        bar->addStretch();
+        bar->addWidget(button("返回", [dialog] { dialog->reject(); }, "text"));
+        auto* add = button("添加规则", [dialog] { dialog->accept(); }, "primary", "Plus", "connectionRuleAdd");
+        add->setEnabled(match->count() && bool(source.createRule));
+        bar->addWidget(add);
+        connect(dialog, &QDialog::finished, this, [this,match,target](int result) {
+            confirming = false;
+            actions();
+            const auto pair = match->currentData().toStringList();
+            if (result == QDialog::Accepted && source.createRule && pair.size() == 2) {
+                auto submit = source.createRule;
+                submit({{"type", pair[0].toStdString()}, {"value", pair[1].toStdString()},
+                        {"target", target->currentData().toString().toStdString()}, {"enabled", true}});
+            }
+        });
+        dialog->open();
+    }
     void confirmClose() {
         const auto* item = selected();
         if (!item || item->id.empty() || confirming || busy)
@@ -346,6 +445,8 @@ class Panel final : public QWidget {
         search->setObjectName("connectionSearch");
         search->setClearButtonEnabled(true);
         tools->addWidget(search, 1);
+        details = button("详情与分流", [this] { inspect(); }, "subtle", "ListFilter", "connectionDetails");
+        tools->addWidget(details);
         closeSelected = button("关闭所选连接", [this] { confirmClose(); }, "subtle", "X", "closeConnection");
         tools->addWidget(closeSelected);
 
@@ -397,6 +498,7 @@ class Panel final : public QWidget {
             updateSummary();
         });
         connect(table->selectionModel(), &QItemSelectionModel::selectionChanged, this, [this] { actions(); });
+        connect(table, &QTableView::doubleClicked, this, [this] { inspect(); });
         updateSummary();
     }
     ~Panel() override {
@@ -411,10 +513,11 @@ QWidget* detail::connectionPanel(ConnectionSource source, QThreadPool* workers) 
     return new Panel(std::move(source), workers);
 }
 
-QWidget* connections(ml::Engine& engine, QThreadPool* workers) {
+QWidget* connections(ml::Engine& engine, QThreadPool* workers, RuleCreator createRule) {
     return detail::connectionPanel({[&engine] { return engine.running(); },
                                     [&engine](bool cached) { return engine.activeConnections(cached); },
-                                    [&engine](const std::string& id) { engine.closeConnection(id); }},
+                                    [&engine](const std::string& id) { engine.closeConnection(id); },
+                                    std::move(createRule)},
                                    workers);
 }
 } // namespace ui

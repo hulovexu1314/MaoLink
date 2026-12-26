@@ -16,7 +16,7 @@ import javax.net.ssl.HttpsURLConnection;
 final class Util {
     private Util() {}
     static final int LIMIT = 12 * 1024 * 1024;
-    static final String VERSION = "2.6.0", ENGINE = "v1.19.35";
+    static final String VERSION = "2.7.0", ENGINE = "v1.19.35";
     static final String[] MODES = {"rule", "global", "direct"};
     static final String[] MODE_NAMES = {"规则", "全局", "直连"};
     static final String[] EXPORTS = {"Mihomo YAML", "节点链接 TXT", "Base64 TXT", "sing-box JSON"};
@@ -119,6 +119,10 @@ final class Util {
             if (!isPublic(ip)) throw new IllegalArgumentException("无法访问私有网络地址");
     }
     static byte[] request(URL address, Map<String,String> headers, String form, int timeout, int limit) throws IOException {
+        return request(address,headers,form,timeout,limit,null);
+    }
+    static byte[] request(URL address, Map<String,String> headers, String form, int timeout, int limit,
+                          JSONObject subscription) throws IOException {
         checkHost(address);
         HttpsURLConnection c = (HttpsURLConnection)address.openConnection(Proxy.NO_PROXY);
         try {
@@ -137,11 +141,16 @@ final class Util {
                 try (OutputStream out = c.getOutputStream()) { out.write(body); }
                 Arrays.fill(body, (byte)0);
             }
-            int code = c.getResponseCode();
-            if (code >= 300 && code < 400) throw new IllegalArgumentException("服务返回跳转，请核对最终 HTTPS 地址");
-            if (code < 200 || code >= 300) throw new IllegalArgumentException("服务请求失败 · HTTP " + code);
-            return read(c.getInputStream(),limit);
+            return readResponse(c,limit,subscription);
         } finally { c.disconnect(); }
+    }
+    static byte[] readResponse(HttpsURLConnection c,int limit,JSONObject subscription) throws IOException {
+        int code=c.getResponseCode();
+        if (code>=300 && code<400) throw new IllegalArgumentException("服务返回跳转，请核对最终 HTTPS 地址");
+        if (code<200 || code>=300) throw new IllegalArgumentException("服务请求失败 · HTTP "+code);
+        byte[] content=read(c.getInputStream(),limit);
+        if (subscription!=null) set(subscription,"usage",PlanUsage.parse(c.getHeaderField("Subscription-Userinfo")));
+        return content;
     }
     static byte[] download(String url) throws IOException { return request(https(url), null, null, 15000, LIMIT); }
     static Proxy localProxy(int port) {

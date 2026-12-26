@@ -4,6 +4,7 @@
 #include "runtime.hpp"
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -33,6 +34,12 @@ struct Group {
     std::string fixed;
 };
 
+// Local endpoints owned by the running core, including listeners. A negative
+// value means the table was unavailable, not that UDP was idle.
+struct UdpEndpoints {
+    int ipv4 = -1, ipv6 = -1;
+};
+
 // Only pass the standard, standalone JSON-form YAML produced by mx::makeFiles.
 // Writes are serialized. Polling and parallel delays hold a snapshot of the current session.
 class Engine {
@@ -42,7 +49,11 @@ class Engine {
     Engine(const Engine&) = delete;
     Engine& operator=(const Engine&) = delete;
 
-    void setTestCoreHome(const std::wstring& dir) { testHome_ = dir; }
+    void setTestCoreHome(const std::wstring& dir,
+                         std::function<void(const std::string&)> modeRead = {}) {
+        testHome_ = dir;
+        testModeRead_ = std::move(modeRead);
+    }
     void setCore(const CoreImage& image);
     void check(const std::string& yaml) const;
     // With tun && deferTun, restore the preferred group/node, then call enableTun().
@@ -51,12 +62,17 @@ class Engine {
                const std::set<std::string>& excluded = {}, bool unifiedDelay = false,
                const nlohmann::json& nodeDns = {}, const nlohmann::json& policy = {},
                const std::string& primary = {}, bool validateOnly = false, const RuntimeOptions& opts = {},
-               bool protectNetwork = false);
+               bool protectNetwork = false, const std::string& requiredNode = {},
+               const std::string& requiredType = {}, bool proxyOnlyWarmup = false,
+               bool requireAutoCandidate = false);
     // Validate a keyword edit before interrupting the running configuration.
     bool automaticGroupsChanged(const std::set<std::string>& excluded) const;
     void enableTun();
+    // An automatic system-proxy takeover was refused before any proxy write.
+    void cancelProxyStart() noexcept;
     void stop() noexcept;
     bool running() const noexcept;
+    UdpEndpoints udpEndpoints() const;
 
     std::vector<Group> groups() const;
     std::string group() const;
@@ -79,6 +95,7 @@ class Engine {
     mutable std::mutex controls_;
     CoreImage image_;
     std::wstring testHome_;
+    std::function<void(const std::string&)> testModeRead_;
     std::atomic<std::shared_ptr<Session>> session_;
     std::shared_ptr<Session> live() const;
     void stopLocked() noexcept;

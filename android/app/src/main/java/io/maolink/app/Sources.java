@@ -54,6 +54,14 @@ final class Sources extends Ui {
         link(c,"Link2","链接或粘贴","HTTPS 订阅、节点链接、Base64 或配置文本",()->paste("","",null));
         rule(c,47);
         link(c,"FolderOpen","本地文件","YAML、JSON、TXT 或 CONF",a::openDocument);
+        if (items.length()>=2) {
+            rule(c,47);
+            link(c,"Layers3","合并订阅","选择多个来源，生成独立节点快照",()->LibraryDialogs.merge(this));
+        }
+        if (!first || array(state,"localVersions").length()>0) {
+            rule(c,47);
+            link(c,"Clock3","备份与历史",array(state,"localVersions").length()+" 份本机加密快照",()->LibraryDialogs.versions(this));
+        }
         if (app.subs.pending.equals("new")) hint(body,"正在读取并校验配置…");
         LinearLayout line=actions(body,17); pad(line,8,0);
         add(line,icon("LockKeyhole",16,p.muted),16,16); space(line,8);
@@ -128,6 +136,15 @@ final class Sources extends Ui {
         space(title,6); add(title,icon(open?"ChevronDown":"ChevronRight",18,p.muted),18,18);
         click(title,()->{a.expanded=open?"":id; a.changed();});
         if (login) plan(c,item,current);
+        if ("url".equals(item.optString("kind"))) {
+            PlanUsage plan=new PlanUsage(item,System.currentTimeMillis());
+            if (!plan.summary().isEmpty()) {
+                put(c,text(plan.summary(),13,plan.warnings.isEmpty()?p.ink:p.red,true),2);
+                space(c,8);
+                if (open) hint(c,(plan.used<0?"":"已用 "+fmt(plan.used)+"  ·  ")+
+                        (plan.expiry==0?"":"到期 "+date("yyyy-MM-dd HH:mm",plan.expiry)+"  ·  ")+"套餐信息随订阅更新");
+            } else if (open) hint(c,"服务商未提供套餐信息");
+        }
         if (!open) return;
         rule(c,0);
         String source=login?item.optString("loadedFrom",caption(item)):caption(item);
@@ -142,7 +159,10 @@ final class Sources extends Ui {
         }
         LinearLayout buttons=actions(c,11);
         if (!current && usable) act(buttons,"切换",true,()->a.chooseSubscription(id));
-        if (item.optString("kind").equals("text")) act(buttons,"重新粘贴",current,()->offCurrent(current,()->paste(item.optString("name"),"",item)));
+        if (item.has("mergedFrom")) act(buttons,"重新合并",current,()->offCurrent(current,()->confirm("重新合并",
+                "用原来选定的 "+array(item,"mergedFrom").length()+" 份本机配置重新生成节点。请先更新各来源，合并不会访问订阅地址。"+
+                        "校验成功后更新快照，有变更时保留旧版本。","重新合并",()->LocalVersions.refresh(app,item))));
+        else if (item.optString("kind").equals("text")) act(buttons,"重新粘贴",current,()->offCurrent(current,()->paste(item.optString("name"),"",item)));
         else act(buttons,login?"同步配置":"更新",current || !usable,()->offCurrent(current,()->refreshItem(item)));
         if (usable) act(buttons,"导出",false,()->export(item));
         if (item.optString("kind").equals("url")) {
@@ -151,13 +171,14 @@ final class Sources extends Ui {
             option(c,"Clock3","自动更新",FREQ[selected],()->menu("更新频率",FREQ,selected,k->app.subs.edit(id,false,null,"hours",HOURS[k])));
         }
         LinearLayout footer=actions(c,8);
+        if (!login && usable) act(footer,"备份",false,()->LibraryDialogs.backup(this,item));
         if (!login) act(footer,"重命名",false,()->edit("重命名",item.optString("name"),"订阅名称","",name->{
             if (safeName(name).isEmpty()) throw new IllegalArgumentException("请填写订阅名称");
             app.subs.edit(id,false,null,"name",name);
         }));
         String remove=login?"退出账号":"删除订阅";
         TextView button=act(footer,remove,false,()->offCurrent(current,()->confirm(remove,
-                login?"此设备将移除账号会话和本机缓存。":"只删除本机保存的订阅与缓存，原始文件保持不变。",
+                login?"此设备将移除账号会话和本机缓存。独立合并快照不受影响。":"将删除本机订阅。原始文件及独立快照不受影响，旧版本可在「备份与历史」单独删除。",
                 remove,()->{a.expanded="";app.subs.remove(id);})));
         button.setTextColor(p.red); space(c,6);
     }

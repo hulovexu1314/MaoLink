@@ -11,7 +11,8 @@ import static android.view.ViewGroup.LayoutParams.*;
 import static io.maolink.app.Util.*;
 
 final class Nodes extends Ui {
-    private final String[] ordering={"原始顺序","延迟优先","名称顺序"};
+    private final String[] ordering={"原始顺序","延迟优先","名称顺序","稳定优先"};
+    private final String[] levels={"稳健","均衡","灵敏"};
     private final List<String> choices=new ArrayList<>();
     private final Map<String,String> folded=new HashMap<>();
     private String group, current;
@@ -40,7 +41,7 @@ final class Nodes extends Ui {
             }
             return;
         }
-        group=profile.group(sub); current=profile.selected(sub); auto=profile.automatic.contains(group);
+        group=profile.group(sub); current=profile.selected(sub,ConnectionPolicy.strict(state)); auto=profile.automatic.contains(group);
         LinearLayout top=column(); top.setPadding(dp(15),dp(3),dp(15),0);
         put(frame,top,0);
         LinearLayout c=card(top,0,12,4);
@@ -51,7 +52,8 @@ final class Nodes extends Ui {
         row.setMinimumHeight(dp(51));
         boolean smart=sub.optBoolean("smart") && profile.automatic.isEmpty();
         boolean dynamic=auto && current.isEmpty() || profile.automatic.contains(current);
-        TextView sm=pill(dynamic?"订阅自动选择":auto?"手动固定":smart?"智能优选已开启":"手动选择",
+        TextView sm=pill(dynamic?"订阅自动选择":auto?"手动固定":!profile.automatic.isEmpty()?"手动选择":
+                smart?"优选 · "+levels[level()]:"开启智能优选",
                 dynamic||smart?p.good:p.muted);
         add(row,sm,WRAP_CONTENT,WRAP_CONTENT);
         click(sm,this::smart);
@@ -71,13 +73,30 @@ final class Nodes extends Ui {
         add(controls,batch,107,46,0,0,6,0,0);
         summary=one("",12,p.muted,false);
         add(top,summary,MATCH_PARENT,25,0,2,3,0,0);
+        String reason=app.tests.health.reason;
+        TextView detail=one(reason.isEmpty()?"长按节点或点按健康度查看近 7 天记录":reason,12,p.muted,false);
+        if (!reason.isEmpty()) click(detail,()->info("节点测速",reason+"\n\n长按节点或点按健康度查看近 7 天记录。"));
+        add(top,detail,MATCH_PARENT,24,0,2,0,0,3);
         watch(input,q->{a.query=q;search();});
         list(adapter); search();
+        list.setOnItemLongClickListener((parent,view,index,id)->{
+            String name=choices.get(index);
+            if (app.profile!=profile || !profile.protocols.containsKey(name)) return false;
+            showHealth(name);
+            return true;
+        });
         list.setOnItemClickListener((parent,view,index,id)->{
             String name=choices.get(index);
             if (app.profile!=profile) return;
             app.choose(profile,group,name,false,()->app.toast(name.isEmpty()?"已恢复自动选择":"节点已切换"));
         });
+    }
+    private int level() { return Math.max(0,Math.min(2,sub.optInt("smartLevel",1))); }
+    private void showHealth(String name) {
+        show(builder().setTitle("近 7 天健康度").setMessage(name+"\n\n"+app.tests.health.detail(profile,name))
+                .setPositiveButton("关闭",null).setNeutralButton("清空全部历史",(d,w)->
+                    confirm("清空测速历史","清空本机所有网络和订阅的测速记录？","清空",
+                            ()->app.task(()->app.tests.health.clear(app),()->app.toast("已清空测速历史")))),false);
     }
     private void groups() {
         String[] options=profile.groups.keySet().toArray(new String[0]);
@@ -85,7 +104,9 @@ final class Nodes extends Ui {
             d.dismiss(); String target=options[k];
             if (target.equals(group)) return;
             a.query="";
-            String choice=profile.automatic.contains(target)?"":profile.groups.get(target).get(0);
+            String first=profile.first(target,ConnectionPolicy.strict(state));
+            if (first.isEmpty()) { app.toast("此组没有可用代理，请选择其他代理组"); return; }
+            String choice=profile.automatic.contains(target)?"":first;
             app.choose(profile,target,choice,false,null);
         }).setNegativeButton(t("取消"),null),false);
     }
@@ -99,8 +120,39 @@ final class Nodes extends Ui {
             return;
         }
         boolean on=sub.optBoolean("smart");
-        confirm("智能优选","连接后每 5 分钟测量此组中未排除的节点。当前节点不可用，或其他节点快 30 ms 以上时切换。手动选节点或切换组时关闭。",
-                on?"关闭智能优选":"开启智能优选",()->app.subs.edit(sub.optString("id"),false,null,"smart",!on));
+        if (!on) {
+            boolean eligible=false;
+            for (String name:profile.groups.get(group)) {
+                if (profile.protocols.containsKey(name) && !excluded.contains(name) &&
+                        profile.allowed(group,name,ConnectionPolicy.strict(state))) { eligible=true; break; }
+            }
+            if (!eligible) { app.toast("当前组没有可优选的节点，请检查代理组和排除关键词"); return; }
+        }
+        LinearLayout fields=column();
+        fields.setPadding(dp(22),dp(6),dp(22),dp(6));
+        hint(fields,"连接后每 5 分钟测量此组未排除的节点。参考近 7 天稳定性与本轮延迟，超时会复测确认。手动选节点或换组后关闭。");
+        RadioGroup group=new RadioGroup(a);
+        String[] descriptions={"减少切换，适合会议","兼顾稳定性与延迟","更快响应延迟变化"};
+        for (int i=0;i<levels.length;i++) {
+            RadioButton item=new RadioButton(a);
+            item.setId(View.generateViewId());
+            item.setText(levels[i]+"  ·  "+descriptions[i]);
+            item.setTextColor(p.ink);
+            item.setTextSize(14);
+            item.setMinHeight(dp(46));
+            group.addView(item);
+        }
+        group.check(group.getChildAt(level()).getId());
+        put(fields,group,8);
+        ScrollView host=new ScrollView(a);
+        host.addView(fields);
+        android.app.AlertDialog.Builder dialog=builder().setTitle("智能优选").setView(host)
+                .setNegativeButton("取消",null).setPositiveButton(on?"保存":"开启智能优选",(d,w)->{
+                    int index=group.indexOfChild(group.findViewById(group.getCheckedRadioButtonId()));
+                    app.subs.edit(sub.optString("id"),false,null,"smart",true,"smartLevel",index);
+                });
+        if (on) dialog.setNeutralButton("关闭优选",(d,w)->app.subs.edit(sub.optString("id"),false,null,"smart",false));
+        show(dialog,false);
     }
     private void filter() {
         off(()->edit("排除关键词",sub.optString("exclude"),"香港, 日本, 试用",
@@ -110,22 +162,31 @@ final class Nodes extends Ui {
                     app.subs.edit(sub.optString("id"),true,null,"exclude",q);
                 }));
     }
-    private int delay(String name) {
-        int n=app.tests.delays.getOrDefault(name,0); return n<=0?Integer.MAX_VALUE:n;
-    }
     private void search() {
         choices.clear();
         String query=Profile.normalized(a.query.trim());
         for (String name:profile.groups.get(group)) {
-            if (auto && excluded.contains(name)) continue;
+            if (!profile.allowed(group,name,ConnectionPolicy.strict(state))) continue;
             if (query.isEmpty() || folded.computeIfAbsent(name,n->Profile.normalized(n+" "+profile.type(n))).contains(query))
                 choices.add(name);
         }
-        if (a.nodeSort==1) choices.sort(Comparator.comparingInt(this::delay));
+        // A worker can finish a round while we sort. Compare every pair
+        // against one snapshot so the ordering stays transitive.
+        if (a.nodeSort==1) {
+            Map<String,Integer> delays=new HashMap<>(app.tests.delays);
+            choices.sort(Comparator.comparingInt(name->{
+                int ms=delays.getOrDefault(name,0);
+                return ms>0?ms:Integer.MAX_VALUE;
+            }));
+        }
         if (a.nodeSort==2) choices.sort(String.CASE_INSENSITIVE_ORDER);
-        if (query.isEmpty() && auto) choices.add(0,"");
+        if (a.nodeSort==3) {
+            NodeHealth.Snapshot snapshot=app.tests.health.snapshot();
+            choices.sort(Comparator.comparingInt(name->snapshot.order(profile,name)));
+        }
+        if (query.isEmpty() && auto && !choices.isEmpty()) choices.add(0,"");
         adapter.notifyDataSetChanged();
-        summary.setText(choices.isEmpty()?"没有匹配的节点":(choices.size()-(auto&&query.isEmpty()?1:0))+
+        summary.setText(choices.isEmpty()?(query.isEmpty()?"此组没有可用代理，请选择其他代理组":"没有匹配的节点"):(choices.size()-(auto&&query.isEmpty()?1:0))+
                 " 个候选项  ·  "+ordering[a.nodeSort]+(excluded.isEmpty()?"":"  ·  已排除 "+excluded.size()+" 项"));
     }
     @Override void tick() {
@@ -164,8 +225,15 @@ final class Nodes extends Ui {
             row.setBackground(tile);
             name.setText(key.isEmpty()?t("自动选择"):key);
             name.setTextColor(chosen?p.accent:p.ink);
+            int score=app.tests.health.score(profile,key);
+            boolean leaf=profile.protocols.containsKey(key);
             type.setText(key.isEmpty()?(app.traffic.current.isEmpty()?"按订阅策略选择":app.traffic.current):
-                    profile.type(key)+(excluded.contains(key)?"  ·  已排除":""));
+                    profile.type(key)+(leaf?(score>=0?"  ·  健康度 "+score+" ›":"  ·  健康度 ›"):"")+
+                            (excluded.contains(key)?"  ·  已排除":""));
+            type.setTextColor(leaf?p.accent:p.muted);
+            type.setOnClickListener(leaf?v->{if (app.profile==profile) showHealth(key);}:null);
+            type.setClickable(leaf);
+            type.setFocusable(false);
             Bitmap flag=a.flags.forName(key);
             if (flag==null) {
                 marker.setImageResource(a.icon(key.isEmpty()?"Zap":"Earth")); marker.setColorFilter(p.accent); pad(marker,8,8);

@@ -19,6 +19,7 @@ final class Core implements AutoCloseable {
     final String secret = id() + id();
     final int controller, port;
     final String via, landing;
+    private final String initialGroup, initialChoice;
     final boolean vpn, concord;
     private int pid = -1;
     private final String executable;
@@ -106,11 +107,15 @@ final class Core implements AutoCloseable {
         boolean v6 = state.optBoolean("ipv6"), override = state.optBoolean("dnsOverride");
         JSONArray fallback = systemDns(app,v6);
         boolean protectedConnection = tunnel && ConnectionPolicy.strict(state);
+        initialGroup = profile.group(sub);
+        initialChoice = profile.runtimeChoice(initialGroup,profile.selected(sub,ConnectionPolicy.strict(state)));
+        if (protectedConnection && !profile.strictSelectionAvailable(sub))
+            throw new IllegalArgumentException("此组没有可用代理，请选择其他代理组");
         JSONObject settings = obj("vpn",vpn,"ipv6",v6,"mode",ConnectionPolicy.mode(state),
                 "protectedConnection",protectedConnection,"concord",concord,"sdk",android.os.Build.VERSION.SDK_INT,
                 "port",port,"controller",controller,"secret",secret,"bootstrap",fallback,
                 "unified",state.optBoolean("unified",true),"dns",override ? servers(state.optString("dns"),fallback) : fallback,
-                "group",profile.group(sub),"choice",profile.selected(sub),"primary",sub.optString("primary"),
+                "group",initialGroup,"choice",initialChoice,"primary",sub.optString("primary"),
                 "excluded",new JSONArray(profile.excluded(sub)),"policy",object(state,"policy"));
         if (override && !state.optString("nodeDns").trim().isEmpty())
             set(settings,"nodeDns",servers(state.optString("nodeDns"),fallback));
@@ -133,7 +138,7 @@ final class Core implements AutoCloseable {
             throw new IllegalArgumentException("内核校验超时");
         } finally { Native.status(child,true); Arrays.fill(config,(byte)0); }
     }
-    void start(Profile profile, JSONObject sub, int fd, AtomicBoolean cancelled) throws Exception {
+    void start(int fd, AtomicBoolean cancelled) throws Exception {
         try {
             if (port > 0) try (ServerSocket test = new ServerSocket(port,1,InetAddress.getByName("127.0.0.1"))) {
                 if (!test.isBound()) throw new IOException();
@@ -156,11 +161,9 @@ final class Core implements AutoCloseable {
                 try {
                     JSONObject state = call("GET","/configs",null,900);
                     if (CoreBackend.matches(state,port,vpn,accepted)) {
-                        String group = profile.group(sub);
-                        String choice = profile.selected(sub);
-                        choose("GLOBAL",landing.isEmpty() ? group : landing);
-                        if (!choice.isEmpty()) choose(group,choice);
-                        if (!via.isEmpty()) choose(via,group);
+                        choose("GLOBAL",landing.isEmpty() ? initialGroup : landing);
+                        if (!initialChoice.isEmpty()) choose(initialGroup,initialChoice);
+                        if (!via.isEmpty()) choose(via,initialGroup);
                         return;
                     }
                 } catch (IOException ignored) { /* Control socket isn't ready. */ }
@@ -196,7 +199,7 @@ final class Core implements AutoCloseable {
     void disconnect(String target) throws Exception {
         call("DELETE","/connections" + (target.isEmpty() ? "" : "/" + Uri.encode(target)),null,2500);
     }
-    synchronized void mode(String mode) throws Exception {
+    synchronized void mode(String mode) {
         int index = Arrays.asList(MODES).indexOf(mode);
         if (index < 0 || pid <= 0 || !Native.switchMode(pid,index))
             throw new IllegalArgumentException("内核没有接受路由模式更改，请重连后再试");
@@ -205,6 +208,17 @@ final class Core implements AutoCloseable {
         String path = "/proxies/" + Uri.encode(group);
         if (choice.isEmpty()) call("DELETE",path,null,2500);
         else call("PUT",path,obj("name",choice),2500);
+    }
+    static String selection(JSONObject selector,boolean automatic) {
+        // "now" is a transient probe result for a URL-test group. Only
+        // "fixed" distinguishes automatic selection from a manual pin.
+        Object selected = selector.opt(automatic ? "fixed" : "now");
+        if (!(selected instanceof String) || !automatic && ((String)selected).isEmpty())
+            throw new IllegalArgumentException("无法读取代理组的当前选择");
+        return (String)selected;
+    }
+    String selection(String group,boolean automatic) throws Exception {
+        return selection(call("GET","/proxies/" + Uri.encode(group),null,2200),automatic);
     }
     String current(String group) throws Exception {
         return call("GET","/proxies/" + Uri.encode(group),null,2200).optString("now");

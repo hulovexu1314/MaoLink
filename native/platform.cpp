@@ -48,13 +48,30 @@ void write(const QString& path, const Json& data) {
         !file.commit())
         throw std::runtime_error("无法安全保存本机数据，请检查目录权限");
 }
-Json read(const QString& path) {
+Json read(const QString& path, bool* missing) {
+    if (missing)
+        *missing = false;
     QFile file(path);
-    if (!file.exists())
-        return Json::object();
-    if (file.size() > maxStoredBytes || !file.open(QIODevice::ReadOnly))
+    if (!file.open(QIODevice::ReadOnly)) {
+        // QFile::exists() also returns false for access errors. Only a confirmed
+        // missing file in the profile directory authorizes a first-run save.
+        const auto nativePath = QDir::toNativeSeparators(path).toStdWString();
+        if (GetFileAttributesW(nativePath.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            const auto error = GetLastError();
+            if (error == ERROR_FILE_NOT_FOUND || (!missing && error == ERROR_PATH_NOT_FOUND)) {
+                if (missing)
+                    *missing = true;
+                return Json::object();
+            }
+        }
         throw std::runtime_error("本机数据无法读取");
-    auto raw = file.readAll();
+    }
+    const auto size = file.size();
+    if (size <= 0 || size > maxStoredBytes)
+        throw std::runtime_error("本机数据为空或过大");
+    auto raw = file.read(size + 1);
+    if (file.error() != QFileDevice::NoError || raw.size() != size)
+        throw std::runtime_error("本机数据无法读取");
     DATA_BLOB src{DWORD(raw.size()), reinterpret_cast<BYTE*>(raw.data())};
     Buffer dst;
     if (!CryptUnprotectData(&src, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &dst.blob))
@@ -63,11 +80,7 @@ Json read(const QString& path) {
 }
 
 namespace {
-struct Proxy {
-    DWORD flags{};
-    std::wstring server;
-    bool operator==(const Proxy&) const = default;
-};
+using Proxy = ProxySnapshot;
 std::optional<Proxy> lastRestored, loginBaseline;
 Proxy accessProxy(const Proxy* change = nullptr) {
     INTERNET_PER_CONN_OPTIONW opts[2]{};
@@ -96,6 +109,9 @@ QString recoveryPath() {
     return dataDir() + "/system-proxy.dpapi";
 }
 } // namespace
+bool systemProxyMatches(int port) {
+    return accessProxy() == Proxy{PROXY_TYPE_DIRECT | PROXY_TYPE_PROXY, L"127.0.0.1:" + std::to_wstring(port)};
+}
 bool restoreProxy(bool prepareLogin) {
     if (prepareLogin)
         loginBaseline.reset();
@@ -124,25 +140,43 @@ bool restoreProxy(bool prepareLogin) {
         loginBaseline = lastRestored;
     return lastRestored.has_value();
 }
-void enableProxy(int port, ProxyStart start) {
+void validateProxyStart(ProxyStart start, const ProxySnapshot& current, const std::optional<ProxySnapshot>& baseline) {
+    if (start == ProxyStart::Login && (!baseline || *baseline != current ||
+                                       (current.flags & (PROXY_TYPE_PROXY | PROXY_TYPE_AUTO_PROXY_URL))))
+        throw ProxyConflict("系统代理已被占用或发生变化，已取消开机自动连接");
+    if (start == ProxyStart::Recovery && (!baseline || *baseline != current))
+        throw ProxyConflict("系统代理已变化，已取消自动重连");
+}
+static Proxy checkedProxy(ProxyStart start) {
+    // Startup has already restored our own record. Never let a later record
+    // silently replace the baseline used for an automatic connection.
+    if (start != ProxyStart::Manual && QFile::exists(recoveryPath()))
+        throw ProxyConflict("系统代理恢复记录已变化，已取消自动连接");
+    auto current = accessProxy();
+    validateProxyStart(start, current, start == ProxyStart::Login ? loginBaseline : lastRestored);
+    return current;
+}
+void preflightProxy(ProxyStart start) {
+    (void)checkedProxy(start);
+}
+ProxySnapshot prepareProxy(int port, ProxyStart start) {
     if (port < 1024 || port > 65535)
         throw std::runtime_error("请检查本地端口");
-    restoreProxy();
+    if (start == ProxyStart::Manual)
+        restoreProxy();
     const auto path = recoveryPath();
-    const auto saved = accessProxy();
-    if (start == ProxyStart::Login && (!loginBaseline || *loginBaseline != saved ||
-                                       (saved.flags & (PROXY_TYPE_PROXY | PROXY_TYPE_AUTO_PROXY_URL))))
-        throw std::runtime_error("系统代理已被占用或发生变化，已取消开机自动连接");
-    if (start == ProxyStart::Recovery && (!lastRestored || *lastRestored != saved))
-        throw std::runtime_error("系统代理已变化，已取消自动重连");
+    const auto saved = checkedProxy(start);
     const Proxy target{PROXY_TYPE_DIRECT | PROXY_TYPE_PROXY, L"127.0.0.1:" + std::to_wstring(port)};
     write(path, {{"flags", saved.flags},
                  {"previous", QString::fromStdWString(saved.server).toStdString()},
                  {"target", QString::fromStdWString(target.server).toStdString()}});
     if (accessProxy() != saved) {
         QFile::remove(path);
-        throw std::runtime_error("其他程序已更改代理，请核对后重试");
+        throw ProxyConflict("其他程序已更改代理，请核对后重试");
     }
+    return target;
+}
+void enableProxy(const ProxySnapshot& target) {
     try {
         accessProxy(&target);
         if (accessProxy() != target)

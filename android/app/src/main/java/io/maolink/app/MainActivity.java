@@ -107,6 +107,7 @@ public final class MainActivity extends Activity implements App.Observer {
     }
     @Override protected void onStop() {
         started=false;
+        if (screen instanceof Checkup) screen.leave();
         if (backNavigation!=null) backNavigation.reset();
         if (app.observer==this) app.observer=null;
         super.onStop();
@@ -208,6 +209,7 @@ public final class MainActivity extends Activity implements App.Observer {
             TextView notice=new TextView(this);
             notice.setGravity(Gravity.CENTER); notice.setPadding(48,48,48,48);
             notice.setText(app.loadError.isEmpty() ? "MaoLink" : app.loadError);
+            if (!app.loadError.isEmpty()) notice.setOnClickListener(v -> { app.load(); changed(); });
             setContentView(notice); return;
         }
         if (tab<0 || tab>=NAV.length) {
@@ -222,6 +224,9 @@ public final class MainActivity extends Activity implements App.Observer {
             if (app.profile!=null && app.state.optBoolean("autoConnect") && app.status==App.OFF)
                 app.ui(this::connect);
         }
+        // Unrelated events such as a latency refresh must not tear down a live check.
+        if (screen instanceof Checkup && Checkup.TITLE.equals(detail) && ((Checkup)screen).sameContext()
+                && palette.dark==night(this,app.state)) return;
         int y=detail.isEmpty()?offsets[tab]:0;
         draw(screen==null?y:screen.offset());
     }
@@ -232,6 +237,7 @@ public final class MainActivity extends Activity implements App.Observer {
     }
     Ui create(int target,String page) {
         if (!page.isEmpty()) {
+            if (page.equals(Checkup.TITLE)) return new Checkup(this);
             if (page.equals("实时连接")) return new Connections(this);
             if (Diagnostics.handles(page)) return new Diagnostics(this,page);
             if (page.equals("我的设备") || page.equals("服务中心")) return new Services(this);
@@ -300,6 +306,8 @@ public final class MainActivity extends Activity implements App.Observer {
         title.setAccessibilityHeading(true);
         u.fill(bar,title);
         if (page.isEmpty()) {
+            if (u instanceof Overview)
+                u.add(bar,u.action("SlidersHorizontal","自定义概览",((Overview)u)::customize),44,44,0,0,0,5,0);
             int status=u.status;
             Core core=app.core;
             String statusText=new String[]{"未连接","连接中","已连接","正在断开"}[status];

@@ -1,4 +1,6 @@
 #include "services.hpp"
+#include "service_link.hpp"
+#include "account.hpp"
 
 #include <QApplication>
 #include <QButtonGroup>
@@ -207,35 +209,7 @@ QComboBox* combo(QBoxLayout* box) {
     box->addWidget(c);
     return c;
 }
-QUrl linkOf(const Json& value) {
-    if (!value.is_string() || value.get_ref<const std::string&>().size() > 8192)
-        return {};
-    QUrl u(raw(value, 8192), QUrl::StrictMode);
-    if (u.scheme() != "https" || !u.isValid() || !u.userInfo().isEmpty())
-        return {};
-    const QString host = u.host();
-    if (!host.contains('.') || host.contains(':') || host.endsWith('.') || host.endsWith(".localhost") ||
-        host.endsWith(".local") || host.endsWith(".internal"))
-        return {};
-    // Match the desktop client's public-address policy for literal addresses.
-    static const QRegularExpression ipv4(R"(^[0-9.]+$)");
-    if (ipv4.match(host).hasMatch()) {
-        const auto octets = host.split('.');
-        if (octets.size() != 4)
-            return {};
-        for (const auto& part : octets) {
-            bool valid = false;
-            if (part.toUInt(&valid) > 255 || !valid)
-                return {};
-        }
-        const int a = octets[0].toInt(), b = octets[1].toInt();
-        if (a == 0 || a == 10 || a == 127 || a >= 224 || (a == 100 && b >= 64 && b <= 127) ||
-            (a == 169 && b == 254) || (a == 172 && b >= 16 && b <= 31) ||
-            (a == 192 && (b == 168 || (b == 0 && octets[2] == "0"))) || (a == 198 && (b == 18 || b == 19)))
-            return {};
-    }
-    return u;
-}
+using account::linkOf;
 
 class Services final : public QWidget {
     ServiceCall call;
@@ -304,7 +278,8 @@ class Services final : public QWidget {
             error("请求失败，请检查网络或重新登录。");
         }
     }
-    void change(const std::string& op, Json params, const QString& question, Handler done) {
+    void change(const std::string& op, Json params, const QString& question, Handler done,
+                Action verifyOnFailure = {}) {
         if (writing || !confirm(question))
             return;
         writing = true;
@@ -321,9 +296,12 @@ class Services final : public QWidget {
                 unlock();
                 done(result);
             },
-            [this, unlock](const QString& s) {
+            [this, unlock, verifyOnFailure](const QString& s) {
                 unlock();
-                info(s, true);
+                if (verifyOnFailure)
+                    verifyOnFailure();
+                else
+                    info(s, true);
             });
     }
     void reset(const std::string& op) {
@@ -354,7 +332,8 @@ class Services final : public QWidget {
     void back(QBoxLayout* box, const QString& title, const std::string& op) {
         button(box, title, [this, op] { load(op); });
     }
-    void load(std::string op, Json params = Json::object());
+    enum class VerifyOrder { None, Creation, Cancellation };
+    void load(std::string op, Json params = Json::object(), VerifyOrder verify = VerifyOrder::None);
     void render(const std::string& op, const Json& payload, const Json& params);
     void articles(const Json& payload);
     void plans(const Json& payload);
@@ -399,7 +378,7 @@ class Services final : public QWidget {
     }
 };
 
-void Services::load(std::string op, Json params) {
+void Services::load(std::string op, Json params, VerifyOrder verify) {
     if (writing)
         return;
     auto group = op;
@@ -438,17 +417,35 @@ void Services::load(std::string op, Json params) {
     auto* wait = label(body, "正在加载…");
     request(
         op, params,
-        [this, op, params, wait](const Json& reply) {
+        [this, op, params, wait, verify](const Json& reply) {
             wait->hide();
             render(op, reply, params);
+            if (verify != VerifyOrder::None) {
+                const auto& payload = dataOf(reply);
+                const auto& nested = get(payload, {"order"});
+                const auto& order = nested.is_null() ? payload : nested;
+                const auto& state = get(order, {"status"});
+                const auto requested = idOf(params, {"trade_no"});
+                const bool matches = !requested.isEmpty() && idOf(order, {"trade_no"}) == requested;
+                const bool cancelled = state == 2 || state == "2";
+                if (verify == VerifyOrder::Cancellation) {
+                    const bool ok = matches && cancelled;
+                    info(ok ? "订单已取消。" : "尚未确认订单已取消，请查询订单最新状态。", !ok);
+                } else {
+                    const bool ok = matches && !cancelled;
+                    info(ok ? "订单已创建。" : "尚未确认订单创建结果，请查询订单最新状态。", !ok);
+                }
+            }
         },
-        [this, group, op, params, wait](QString reason) {
+        [this, group, op, params, wait, verify](QString reason) {
             wait->hide();
             auto* c = card(body);
-            label(c, "暂时无法加载", "h3");
+            label(c, verify == VerifyOrder::Cancellation ? "暂时无法确认取消结果，请重试查询"
+                     : verify == VerifyOrder::Creation ? "暂时无法确认创建结果，请重试查询，避免重复下单"
+                                                       : "暂时无法加载", "h3");
             label(c, reason);
             auto* controls = row(c);
-            button(controls, "重试", [this, op, params] { load(op, params); });
+            button(controls, "重试", [this, op, params, verify] { load(op, params, verify); });
             if (group != op)
                 back(controls, "返回列表", group);
             controls->addStretch();
@@ -618,6 +615,7 @@ void Services::plans(const Json& payload) {
         note->hide();
         connect(code, &QLineEdit::textChanged, note, &QLabel::hide);
         button(validation, "验证", [this, id, code, note] {
+            note->hide();
             const auto value = code->text().trimmed();
             if (value.isEmpty())
                 return info("请先输入优惠码。", true);
@@ -640,17 +638,10 @@ void Services::plans(const Json& payload) {
                 if (!value.isEmpty())
                     msg += "\n已填写优惠码。";
                 change("save", p, msg + "\n创建后请核对订单金额，尚不会发起支付。", [this](const Json& reply) {
-                    const auto& d = dataOf(reply);
-                    QString trade = idOf(d, {"trade_no"});
-                    if (trade.isEmpty())
-                        trade = idOf(reply, {"trade_no"});
-                    if (trade.isEmpty())
-                        trade = idOf(Json{{"trade", d}}, {"trade"});
-                    if (trade.isEmpty())
-                        load("orders");
-                    else
-                        load("detail", {{"trade_no", trade.toStdString()}});
-                    info("订单已创建。");
+                    const auto trade = account::createdOrderNumber(reply);
+                    if (trade.empty())
+                        return info("未取得有效订单号，请先查询订单，避免重复提交。", true);
+                    load("detail", {{"trade_no", trade}}, VerifyOrder::Creation);
                 });
             },
             "primary");
@@ -737,10 +728,11 @@ void Services::orderDetail(const Json& payload, const QString& trade) {
     button(
         controls, "取消订单",
         [this, params, trade] {
-            change("cancel", params, "确认取消订单 " + trade + "？", [this](const Json&) {
-                load("orders");
-                info("订单已取消。");
-            });
+            // A lost or contradictory reply is inconclusive. Query this
+            // order once, never repeat the cancellation automatically.
+            auto verify = [this, params] { load("detail", params, VerifyOrder::Cancellation); };
+            change("cancel", params, "确认取消订单 " + trade + "？",
+                   [verify](const Json&) { verify(); }, verify);
         },
         "danger");
     if (price == "—" || raw(get(order, {"total_amount"})).toDouble() < 0) {

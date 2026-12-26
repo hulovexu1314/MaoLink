@@ -1,6 +1,7 @@
 #requires -Version 7.2
 # Run through build-android.ps1, which restores the environment on exit.
-param([string]$Version,[string]$Target,[string[]]$Abis,[hashtable]$QtFor,[int]$Jobs,[switch]$Fetch)
+param([string]$Version,[string]$Target,[string[]]$Abis,[hashtable]$QtFor,[int]$Jobs,[switch]$Fetch,
+      [ValidatePattern('^(?:[A-Za-z0-9][A-Za-z0-9_-]{0,39})?$')][string]$PackageLabel='')
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path -LiteralPath '.').ProviderPath
 $base=(Resolve-Path -LiteralPath '..\work\maolink-build').ProviderPath
@@ -10,6 +11,7 @@ $platform=Join-Path $base 'sdk\platforms\android-36\android.jar'
 $java=Join-Path $base 'jdk\jdk-17.0.21.1+2\bin'
 $out=Join-Path $base 'android-package'
 $dest=Join-Path $root "dist\$version-android"
+if ($PackageLabel) { $dest += "-$PackageLabel" }
 $ndk=Join-Path $base 'ndk\android-ndk-r29'
 $llvm=Join-Path $ndk 'toolchains\llvm\prebuilt\windows-x86_64'
 $go=Join-Path $base 'go\bin\go.exe'

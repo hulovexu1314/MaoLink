@@ -11,11 +11,14 @@ final class Profile {
     final byte[] config;
     final String blob;
     final Map<String,String> protocols = new LinkedHashMap<>();
+    final JSONObject endpoints = obj();
     final Map<String,List<String>> groups = new LinkedHashMap<>();
     final Set<String> automatic = new HashSet<>();
+    private final JSONObject aliases;
+    private final Set<String> unavailable = new HashSet<>();
     final int skipped, rules;
     String preferred;
-    Profile(String blob, byte[] data) throws Exception {
+    Profile(String blob, byte[] data, JSONObject entry) throws Exception {
         this.blob = blob;
         config = data;
         JSONObject doc = json(data);
@@ -25,6 +28,7 @@ final class Profile {
         for (int i=0;i<proxies.length();i++) {
             JSONObject n = proxies.getJSONObject(i);
             String type = n.getString("type");
+            set(endpoints,n.getString("name"),new JSONArray().put(type).put(n.optString("server")).put(n.optInt("port")));
             protocols.put(n.getString("name"), type.equals("anytls") ? "AnyTLS" : type.toUpperCase(Locale.ROOT));
         }
         JSONArray selectors = doc.getJSONArray("proxy-groups");
@@ -41,26 +45,49 @@ final class Profile {
         }
         if (groups.isEmpty() || protocols.isEmpty()) throw new IllegalArgumentException("订阅没有可用的代理组");
         if (preferred == null) preferred = groups.keySet().iterator().next();
+        // A profile belongs to one committed exclusion list. Keep user-facing
+        // names stable across edits, and substitute aliases only at the core.
+        Set<String> omitted = automatic.isEmpty() ? Collections.emptySet() : excluded(entry);
+        JSONObject projection = selectors.length()==1 && omitted.isEmpty() ? obj() : Native.automaticChoices(config,omitted);
+        aliases = object(projection,"aliases");
+        JSONArray dead = array(projection,"unavailable");
+        for (int i=0;i<dead.length();i++) unavailable.add(dead.getString(i));
+        for (String group : automatic)
+            groups.get(group).removeIf(name -> runtimeChoice(group,name).isEmpty());
     }
     String group(JSONObject entry) {
         String group = entry.optString("group",entry.optString("primary"));
         return groups.containsKey(group) ? group : preferred;
     }
-    String selected(JSONObject entry) {
+    String runtimeChoice(String group,String name) {
+        return automatic.contains(group) ? aliases.optString(name,name) : name;
+    }
+    boolean allowed(String group,String name,boolean strict) {
+        return !strict || !ConnectionPolicy.directTarget(name) && !unavailable.contains(runtimeChoice(group,name));
+    }
+    String first(String group,boolean strict) {
+        for (String name : groups.get(group))
+            if (!strict || allowed(group,name,true) && !name.equals("REJECT") && !name.equals("REJECT-DROP"))
+                return name;
+        return "";
+    }
+    String selected(JSONObject entry,boolean strict) {
         String group = group(entry);
-        List<String> list = groups.get(group);
         String choice = entry.optString("node");
-        if (list.contains(choice)) return choice;
-        return automatic.contains(group) ? "" : list.get(0);
+        if (groups.get(group).contains(choice) && allowed(group,choice,strict)) return choice;
+        return automatic.contains(group) ? "" : first(group,strict);
+    }
+    boolean strictSelectionAvailable(JSONObject entry) {
+        return !selected(entry,true).isEmpty() || !first(group(entry),true).isEmpty();
     }
     // Migrate only old smart selections. Keep manual choices and the filtering terms.
     void normalizeSelection(JSONObject entry) {
-        String group=group(entry), node=selected(entry);
+        String group=group(entry), node=selected(entry,false);
         if (automatic.isEmpty()) return;
         boolean smart=entry.optBoolean("smart");
         entry.remove("smart");
         if (automatic.contains(group)) {
-            if (excluded(entry).contains(node)) set(entry,"node","");
+            if (!node.equals(entry.optString("node"))) set(entry,"node",node);
         } else if (smart && protocols.containsKey(node)) {
             for (String member:groups.get(group)) if (automatic.contains(member)) {
                 set(entry,"node",member);

@@ -7,6 +7,7 @@ import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 import static io.maolink.app.Util.*;
 
@@ -17,9 +18,18 @@ final class Native {
     static native int concordReady(int pid, boolean vpn);
     static native int status(int pid, boolean stop);
     static native boolean switchMode(int pid, int mode);
+    static JSONArray probeTargets() throws org.json.JSONException {
+        return new JSONArray(str(transform(48,null,null)));
+    }
+    static String probeVerdict(int id,int code,byte[] sample,String redirect) {
+        return str(transform(49,sample,bytes(obj("id",id,"code",code,"redirect",redirect==null?"":redirect))));
+    }
 
     static byte[] parse(byte[] input, boolean nodesOnly) {
         return transform(0, input, bytes(obj("nodesOnly", nodesOnly)));
+    }
+    static byte[] merge(byte[] normalizedProfiles) {
+        return transform(80,normalizedProfiles,null);
     }
     static byte[] accountProfile(JSONObject response, String session) {
         byte[] token=bytes(session), reply=bytes(response);
@@ -54,8 +64,17 @@ final class Native {
     static JSONObject runtime(byte[] config, JSONObject options) throws Exception {
         return json(transform(1, config, bytes(options)));
     }
+    static JSONObject automaticChoices(byte[] config, java.util.Set<String> excluded) throws Exception {
+        return json(transform(6,config,bytes(new JSONArray(excluded))));
+    }
+    static JSONObject health(byte[] history, JSONObject request) throws Exception {
+        return json(transform(71,history,bytes(request)));
+    }
     static JSONObject policy(JSONObject policy) throws Exception {
         return json(transform(2, bytes(policy), null));
+    }
+    static JSONArray serviceCatalog() throws JSONException {
+        return new JSONArray(str(transform(17,null,null)));
     }
     static byte[] export(byte[] config, int format) {
         return transform(3, config, bytes(obj("format", format)));

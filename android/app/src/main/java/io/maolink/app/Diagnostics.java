@@ -14,7 +14,7 @@ import static io.maolink.app.Util.*;
 
 final class Diagnostics extends Ui {
     static boolean handles(String page) {
-        return page.equals("网站测试与 IP") || page.equals("本机流量统计");
+        return page.equals("网站测试与 IP") || page.equals("本机流量统计") || page.equals(Checkup.TITLE);
     }
     private static final String[] IP={"ipwho.is","ipapi.co","api.ip.sb"};
     private static final String[] IP_URL={"https://ipwho.is/","https://ipapi.co/json/","https://api.ip.sb/geoip"};

@@ -28,6 +28,7 @@ auto settingsItem(QString title, QString hint, QString glyph, QString id, Click 
 }
 Json runtimeChanges(const Json& p) {
     Json j = Json::object();
+    j["services"] = p.at("services");
     if (p.at("rulesEnabled") == true)
         for (auto& r : p.at("rules"))
             if (r.at("enabled") == true)
@@ -139,8 +140,14 @@ void Window::settings(QVBoxLayout* body, QVBoxLayout* header, QScrollArea* scrol
                                   ? "保存自定义规则后，切换到规则模式即可生效。"
                                   : "严格保护固定使用全局代理。允许直连回退并选择规则模式后，分流规则才会生效。",
                               "tip", true));
-    if (!rulePanel)
-        rulePanel = ruleEditor(policy, [this](Json v) { savePolicy(std::move(v), false); });
+    if (!rulePanel) {
+        QStringList selectors;
+        for (const auto& group : groups)
+            selectors << QString::fromStdString(group.name);
+        if (selectors.isEmpty() && !groupName.isEmpty() && ready())
+            selectors << groupName;
+        rulePanel = ruleEditor(policy, [this](Json v) { savePolicy(std::move(v), false); }, selectors, endpoints);
+    }
     body->addWidget(rulePanel);
 
     section("常规");
@@ -150,8 +157,13 @@ void Window::settings(QVBoxLayout* body, QVBoxLayout* header, QScrollArea* scrol
     section("工具");
     body->addWidget(label("本机流量统计", "strong"));
     body->addWidget(traffic.page());
-    body->addWidget(label("网站测试与 IP", "strong"));
-    body->addWidget(ui::networkTools(port, running, bool(network)));
+    body->addWidget(label("网络诊断与服务检测", "strong"));
+    body->addWidget(ui::networkTools(port, running, bool(network), [this] {
+        pollLink();
+        return ui::CheckState{ready(), connected(), engine.running(), !runtime.allowDirectFallback,
+                              guardConfirmed, guardPending, route == "system", useConcord, effectiveMode(), connectedAt,
+                              groupName, selected(), healthLink};
+    }));
 
     section("应用");
     auto dev = surface("card");
@@ -250,8 +262,12 @@ void Window::launchTerminal(int shell) {
         notify("请先登录或导入可用节点");
         return;
     }
+    if (!terminalProxyReady()) {
+        notify(ui::caption("请先建立受保护的连接，再使用终端代理"));
+        return;
+    }
     auto open = [this, shell] {
-        if (!terminalEnabled || !engine.running())
+        if (!terminalEnabled || !engine.running() || !terminalProxyReady())
             return;
         if (network) {
             notify("终端启动已通过离线检查");
@@ -288,7 +304,7 @@ void Window::savePolicy(Json value, bool landing) {
     try {
         auto merged = policy;
         const auto fields = landing ? std::vector{"landingEnabled", "landingIndex", "landings"}
-                                  : std::vector{"rulesEnabled", "rules"};
+                                  : std::vector{"rulesEnabled", "rules", "services"};
         for (const auto* key : fields)
             merged[key] = value.at(key);
         next = ml::normalizePolicy(merged);
@@ -297,21 +313,23 @@ void Window::savePolicy(Json value, bool landing) {
         return;
     }
     const auto affected = runtimeChanges(policy) != runtimeChanges(next);
-    const bool restart = affected && running;
+    // Strict mode strips all routing rules until a new, explicitly unprotected
+    // session. Saving a rule must not interrupt the protected connection.
+    const bool restart = affected && running && (landing || runtime.allowDirectFallback);
     const bool reconnect = restart && connected();
-    if (reconnect && !confirm(this, "重新连接", "使新设置生效需要短暂断开，再按当前方式重新连接。继续应用？"))
-        return;
-    auto commit = [this, next, restart, reconnect, landing] {
-        if (!network) {
-            try {
-                auto j = profileState();
-                j["localPolicy"] = next;
-                local::write(profilePath(), j);
-            } catch (...) {
-                notify("保存失败，原有规则与代理设置未改变");
-                return;
-            }
+    if (reconnect) {
+        const auto started = connectedAt;
+        const auto original = policy;
+        if (!confirm(this, "重新连接", "使新设置生效需要短暂断开，再按当前方式重新连接。继续应用？"))
+            return;
+        if (busy || ending || started != connectedAt || original != policy) {
+            notify("连接或设置已变更，请重新确认。");
+            return;
         }
+    }
+    auto commit = [this, next, restart, reconnect, landing] {
+        if (!save(&next))
+            return;
         policy = next;
         if (auto panel = landing ? landingPanel : rulePanel)
             panel->setProperty("unsaved", false);
@@ -331,7 +349,8 @@ void Window::savePolicy(Json value, bool landing) {
             }, StopReason::Restart);
         } else {
             render(page);
-            notify(running ? "设置已保存" : "设置已保存，启动内核时生效");
+            notify(!landing && effectiveMode() != "rule" ? "已保存，切换到规则模式后生效"
+                       : running ? "设置已保存" : "设置已保存，启动内核时生效");
         }
     };
     if (!restart) {

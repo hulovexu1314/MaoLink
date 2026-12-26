@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(MaoLink VERSION 2.6.0 LANGUAGES CXX RC)
+project(MaoLink VERSION 2.7.0 LANGUAGES CXX RC)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTORCC ON)
@@ -23,6 +23,7 @@ foreach(flag YAML_CPP_BUILD_TOOLS YAML_CPP_BUILD_CONTRIB YAML_CPP_BUILD_TESTS YA
 endforeach()
 add_subdirectory("${EXPORT_DIR}/third_party/yaml-cpp-yaml-cpp-0.9.0" yaml-cpp EXCLUDE_FROM_ALL)
 add_executable(MaoLinkService WIN32 native/service_mode_host.cpp "${EXPORT_DIR}/formats.cpp")
+set_target_properties(MaoLinkService PROPERTIES OUTPUT_NAME MaoLinkSvc)
 set_property(TARGET MaoLinkService PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 target_include_directories(MaoLinkService PRIVATE "${EXPORT_DIR}" "${EXPORT_DIR}/third_party")
 target_compile_definitions(MaoLinkService PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN
@@ -78,13 +79,29 @@ file(SHA256 "${CORE_PATH}" CORE_SHA)
 if(NOT CORE_SHA STREQUAL "c9fd94ddd922bbf0151d046f3b3db4f4be02da9f8bfc32cf288acde0cd507f27")
   message(FATAL_ERROR "Unexpected Mihomo executable")
 endif()
+# Keep pinned release names in the download cache only. Both distributions
+# stage the same short image names, including for configuration checks.
+function(core_commands out destination)
+  set(${out}
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${destination}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CORE_PATH}" "${destination}/mihomo.exe"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CONCORD_PATH}" "${destination}/concord.exe"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/compat-upstream/geo/Country.mmdb"
+            "${CMAKE_CURRENT_SOURCE_DIR}/compat-upstream/geo/geosite.dat" "${destination}/"
+    PARENT_SCOPE)
+endfunction()
 if(MAOLINK_STATIC)
   include(scripts/standalone.cmake)
 else()
+core_commands(stage_cores "$<TARGET_FILE_DIR:MaoLink>/core")
+# Explicit opt-in only. This test performs live public HTTPS checks using a
+# temporary loopback core. It never ships with either Windows distribution.
+add_executable(MaoLiveCheck EXCLUDE_FROM_ALL native/tests/live_check.cpp native/assets.qrc)
+target_link_libraries(MaoLiveCheck PRIVATE desktop)
+add_dependencies(MaoLiveCheck MaoLink)
 add_custom_command(TARGET MaoLink POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:MaoLink>/core"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CORE_PATH}" "${CONCORD_PATH}" "$<TARGET_FILE_DIR:MaoLink>/core/"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/compat-upstream/geo/Country.mmdb" "${CMAKE_CURRENT_SOURCE_DIR}/compat-upstream/geo/geosite.dat" "$<TARGET_FILE_DIR:MaoLink>/core/"
+  ${stage_cores}
   COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:MaoLink> "$<TARGET_FILE_DIR:MaoLink>"
   COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:MaoLink>/platforms"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Qt6::QWindowsIntegrationPlugin>" "$<TARGET_FILE_DIR:MaoLink>/platforms/"

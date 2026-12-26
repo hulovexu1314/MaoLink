@@ -11,6 +11,8 @@
 #include <winhttp.h>
 #include "account_detail.hpp"
 #include "account_provider.hpp"
+#include "plan_usage.hpp"
+#include "service_link.hpp"
 #include <algorithm>
 #include <sstream>
 #include <string_view>
@@ -165,13 +167,16 @@ void option(HINTERNET handle, DWORD key, DWORD value) {
         throw std::runtime_error(connectionError);
 }
 
-std::string download(const Url& u, Request& request, const Transport& transport, int timeout) {
+std::string download(const Url& u, Request& request, const Transport& transport, int timeout,
+                     Json* subscriptionUsage = nullptr) {
     request.url = u.base();
     if (transport) {
         auto out = transport(request);
-        if (out.size() > maxBody)
+        if (out.body.size() > maxBody)
             throw std::runtime_error(invalidReply);
-        return out;
+        if (subscriptionUsage)
+            *subscriptionUsage = ml::plan::parse(QString::fromStdWString(out.subscriptionUserinfo));
+        return std::move(out.body);
     }
     const auto deadline = GetTickCount64() + timeout;
     const auto remaining = [deadline]() {
@@ -216,6 +221,13 @@ std::string download(const Url& u, Request& request, const Transport& transport,
                              WINHTTP_HEADER_NAME_BY_INDEX, &status, &bytes, WINHTTP_NO_HEADER_INDEX) ||
         status < 200 || status >= 300)
         throw std::runtime_error("服务器未接受请求，请核对服务地址和登录状态。");
+    if (subscriptionUsage) {
+        wchar_t header[2049]{};
+        DWORD size = sizeof(header);
+        if (WinHttpQueryHeaders(req.get(), WINHTTP_QUERY_CUSTOM, L"Subscription-Userinfo", header, &size,
+                                WINHTTP_NO_HEADER_INDEX))
+            *subscriptionUsage = ml::plan::parse(QString::fromWCharArray(header));
+    }
     std::string text;
     char buffer[16384];
     for (;;) {
@@ -260,6 +272,123 @@ Json parse(std::string text) {
 bool truthy(const Json& obj, const char* key) {
     const auto it = obj.find(key);
     return it != obj.end() && !it->is_null() && *it != false && *it != 0 && *it != "";
+}
+
+bool acknowledged(const Json& value) {
+    return value == true || value == 1 || value == "1" || value == "true" ||
+           value == "success" || value == "ok" || value == 200 || value == "200";
+}
+
+std::string identifier(const Json& value) {
+    if (value.is_string())
+        return value.get<std::string>();
+    return value.is_number_integer() ? value.dump() : std::string{};
+}
+
+// Transaction replies may contain a service envelope, a payload and a nested
+// order. Check all layers before the UI may announce or act on a result.
+bool checkTransaction(const std::string& op, const Json& reply, const Json& params) {
+    const bool coupon = op == "coupon", create = op == "save", cancel = op == "cancel";
+    const bool detail = op == "detail", checkout = op == "checkout";
+    if (!coupon && !create && !cancel && !detail && !checkout && op != "transfer" && op != "withdraw")
+        return false;
+    const char* unknown = "操作结果未确认，请先查询最新状态，避免重复提交。";
+    if (coupon)
+        unknown = "无法确认优惠码有效，请重新核对。";
+    else if (detail)
+        unknown = "订单详情未确认，请重新查询。";
+    else if (create || cancel || checkout)
+        unknown = "订单操作结果未确认，请先查询订单，避免重复提交。";
+    auto require = [&](bool ok) {
+        if (!ok)
+            throw std::runtime_error(unknown);
+    };
+    const auto& data = reply.contains("data") ? reply.at("data") : reply;
+    const bool orderAction = create || detail || cancel || checkout;
+    const auto& order = orderAction && data.contains("order") ? data.at("order") : data;
+    const auto requested = params.contains("trade_no") ? identifier(params.at("trade_no")) : std::string{};
+    bool confirmed = false;
+    auto inspect = [&](const Json& obj) {
+        require(obj.is_object() && !truthy(obj, "error"));
+        if (orderAction && !create && obj.contains("trade_no"))
+            require(!requested.empty() && identifier(obj.at("trade_no")) == requested);
+        if (coupon && obj.contains("id") && obj.contains("code")) {
+            require(truthy(obj, "id") && params.contains("code") && !identifier(obj.at("code")).empty() &&
+                    identifier(obj.at("code")) == identifier(params.at("code")));
+            confirmed = true;
+        } else if (obj.contains("code")) {
+            // Some service variants use 0 for a successful envelope. It
+            // cannot by itself establish a completed operation.
+            const auto& code = obj.at("code");
+            require(code == 0 || code == "0" || acknowledged(code));
+        }
+        for (auto key : {"success", "status", "valid"}) {
+            auto it = obj.find(key);
+            if (it == obj.end())
+                continue;
+            if (orderAction && &obj == &order && obj.contains("trade_no") && std::string_view(key) == "status") {
+                // A bare order's status 0 means awaiting payment. Only a
+                // matching cancelled record is evidence of cancellation.
+                const auto state = identifier(*it);
+                if (state.size() == 1 && state[0] >= '0' && state[0] <= '4') {
+                    if (create || checkout)
+                        require(state != "2");
+                    if (cancel) {
+                        require(state == "2");
+                        confirmed = true;
+                    }
+                    continue;
+                }
+                require(!detail);
+            }
+            require(acknowledged(*it));
+            if (coupon || std::string_view(key) != "valid")
+                confirmed = true;
+        }
+        if (checkout)
+            for (auto key : {"url", "pay_url"})
+                if (obj.contains(key) && !linkOf(obj.at(key)).isEmpty())
+                    confirmed = true;
+    };
+    inspect(reply);
+    if (&data != &reply) {
+        if (data.is_object())
+            inspect(data);
+        else if (acknowledged(data) || (checkout && !linkOf(data).isEmpty()))
+            confirmed = true;
+        else
+            require(create && !reply.contains("trade_no") && !createdOrderNumber(reply).empty());
+    }
+    if (&order != &data)
+        inspect(order);
+    if (detail)
+        require(order.is_object() && order.contains("trade_no") && order.contains("status"));
+    else if (create)
+        require(!createdOrderNumber(reply).empty());
+    else
+        require(confirmed);
+    return true;
+}
+
+void checkAction(const std::string& op, const Json& reply) {
+    if (op != "deviceKick" && op != "newInvite" && op != "storeRedirect" && op != "register" &&
+        op != "verify" && op != "forget")
+        return;
+    constexpr auto unknown = "操作结果未确认，请先查询最新状态。";
+    for (auto key : {"status", "success"}) {
+        if (auto it = reply.find(key); it != reply.end() && !acknowledged(*it))
+            throw std::runtime_error(unknown);
+    }
+    const auto it = reply.find("data");
+    const auto& value = it == reply.end() ? reply : *it;
+    if (it != reply.end() && value.contains("status")) {
+        const auto& nested = value.at("status");
+        if (nested == "error" || nested == "failed" || nested == false)
+            throw std::runtime_error(unknown);
+    }
+    if (value == false || value == "false" || value == "error" || value == "failed" ||
+        (value.contains("success") && !acknowledged(value.at("success"))) || truthy(value, "error"))
+        throw std::runtime_error(unknown);
 }
 
 std::string timestamp() {
@@ -335,6 +464,44 @@ Request getRequest() {
 }
 } // namespace
 
+std::string createdOrderNumber(const Json& reply) {
+    std::string id;
+    auto collect = [&](const Json& record) {
+        if (!record.contains("trade_no"))
+            return true;
+        auto candidate = identifier(record.at("trade_no"));
+        if (candidate.empty() || (!id.empty() && candidate != id))
+            return false;
+        id = std::move(candidate);
+        return true;
+    };
+    const auto& data = reply.contains("data") ? reply.at("data") : reply;
+    if (!collect(reply) || !collect(data) || (data.contains("order") && !collect(data.at("order"))))
+        return {};
+    if (id.empty() && !acknowledged(data)) {
+        // A scalar has no field name to distinguish it from a message or
+        // return code. Require a number-bearing ID and exclude short codes.
+        id = identifier(data);
+        if (id.size() < 4 || id.find_first_of("0123456789") == std::string::npos)
+            return {};
+    }
+    constexpr std::string_view alnum = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    if (id.empty() || id.size() > 256 || id == "0" || alnum.find(id.front()) == std::string_view::npos ||
+        id.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-.") !=
+            std::string::npos)
+        return {};
+    // Named identifiers can be alphabetic. Reserve protocol markers case
+    // insensitively, and still verify the returned ID against order detail.
+    auto marker = id;
+    for (auto& c : marker)
+        if (c >= 'A' && c <= 'Z')
+            c = char(c - 'A' + 'a');
+    for (auto reserved : {"ok", "true", "false", "null", "success", "error", "fail", "failed", "rejected"})
+        if (marker == reserved)
+            return {};
+    return id;
+}
+
 Json service(const std::wstring& base, const std::string& token, const std::string& op, const Json& params,
              const Transport& transport) {
     const auto& protocol = ml::maomaoyunProtocol::spec();
@@ -363,6 +530,8 @@ Json service(const std::wstring& base, const std::string& token, const std::stri
         req.headers += protocol.profileHeader;
     const int timeout = op == "discovery" ? 4200 : 12500;
     auto reply = parse(download(url, req, transport, timeout));
+    if (checkTransaction(op, reply, params))
+        return reply;
     const auto status = reply.find("status");
     const bool strict = op == "login" || op == "sync" || op == "profile";
     if ((status != reply.end() && !status->is_null() &&
@@ -373,6 +542,7 @@ Json service(const std::wstring& base, const std::string& token, const std::stri
         throw std::runtime_error(op == "login" ? "登录失败，请核对服务地址、邮箱及密码。"
                                                : "服务未接受请求，请检查账号状态和操作参数。");
     }
+    checkAction(op, reply);
     return reply;
 }
 
@@ -422,7 +592,9 @@ Result fetch(const std::wstring& base, const std::wstring& url, const Transport&
     }
     Request req;
     req.headers = L"Accept: */*\r\n";
-    auto result = importText(download(target, req, transport, 15000));
+    auto counters = Json::object();
+    auto result = importText(download(target, req, transport, 15000, base.empty() ? &counters : nullptr));
+    result.subscriptionUsage = std::move(counters);
     result.source = "subscription";
     return result;
 }

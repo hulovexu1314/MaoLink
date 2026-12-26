@@ -57,16 +57,24 @@ void Window::log(QString message, Level level) {
 
 QByteArray Window::diagnostics() const {
     const bool service = !network && ml::serviceMode::enabled();
+    const auto image = chosenCore().isConcord() ? ml::images::concord : ml::images::mihomo;
+    const auto udp = engine.udpEndpoints();
+    const auto count = [](int n) { return n < 0 ? QStringLiteral("n/a") : QString::number(n); };
     QStringList result{
         "MaoLink " + QCoreApplication::applicationVersion() + " / Windows x64",
         QDateTime::currentDateTimeUtc().toString(Qt::ISODate),
         "Qt " + QString(qVersion()),
         "OS " + QOperatingSystemVersion::current().name() + " " + QSysInfo::productVersion(),
-        "Core " + coreName(),
+        "Core " + coreName() + " / " + QString::fromWCharArray(image),
+        QString("Core UDP endpoints (including listeners) / IPv4 %1 / IPv6 %2")
+            .arg(count(udp.ipv4), count(udp.ipv6)),
         service ? "Runtime service" : "Runtime user",
         "Route " + route + " / " + effectiveMode(),
-        QString("Direct fallback %1 / guard %2").arg(runtime.allowDirectFallback)
-            .arg(guardConfirmed ? "active" : guardPending ? "unverified" : "inactive"),
+        QString("Direct fallback %1 / guard %2")
+            .arg(runtime.allowDirectFallback)
+            .arg(guardConfirmed ? "active"
+                 : guardPending ? "unverified"
+                                : "inactive"),
         QString("Running %1 / connected %2 / local port %3").arg(running).arg(connected()).arg(port),
         QString("Nodes %1 / groups %2 / skipped %3").arg(data.files.count).arg(groups.size()).arg(data.skipped),
         QString("DNS override %1 / IPv6 %2 / parallel tests %3")

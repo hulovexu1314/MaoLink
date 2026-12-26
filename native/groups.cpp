@@ -407,8 +407,7 @@ void filterAutomaticGroups(Json& groups, const std::set<string>& excluded, const
     groups.swap(result);
 }
 
-void proxyOnly(Json& config, const std::vector<string>& selectors, const string& active, const string& landing) {
-    auto& groups = config.at("proxy-groups");
+void filterDirectTargets(Json& groups) {
     for (auto& group : groups) {
         auto& members = group.at("proxies");
         auto safe = Json::array();
@@ -419,6 +418,11 @@ void proxyOnly(Json& config, const std::vector<string>& selectors, const string&
             safe.push_back("REJECT");
         members = std::move(safe);
     }
+}
+
+void proxyOnly(Json& config, const std::vector<string>& selectors, const string& active, const string& landing) {
+    auto& groups = config.at("proxy-groups");
+    filterDirectTargets(groups);
     auto choices = Json::array();
     choices.push_back(landing.empty() ? active : landing);
     if (landing.empty())

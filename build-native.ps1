@@ -3,7 +3,8 @@
 param(
     [switch]$Pack,
     [switch]$Start,
-    [string]$Generator = 'Visual Studio 18 2026'
+    [string]$Generator = 'Visual Studio 18 2026',
+    [ValidatePattern('^(?:[A-Za-z0-9][A-Za-z0-9_-]{0,39})?$')][string]$PackageLabel = ''
 )
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
@@ -47,7 +48,7 @@ if (-not $check.WaitForExit(90000)) {
 }
 if ($check.ExitCode -ne 0) { throw "MaoLink self-test failed ($($check.ExitCode))." }
 Write-Output 'MaoLink self-test passed.'
-if ($Pack) { & (Join-Path $PSScriptRoot 'pack-native.ps1') }
+if ($Pack) { & (Join-Path $PSScriptRoot 'pack-native.ps1') -PackageLabel $PackageLabel }
 if ($Start) {
     # Opt-in interactive launch from the user's own start command.
     Start-Process -FilePath (Join-Path $build 'Release\MaoLink.exe') -WorkingDirectory (Join-Path $build 'Release')

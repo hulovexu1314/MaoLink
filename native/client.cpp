@@ -1,6 +1,10 @@
 #include "window.hpp"
 #include "groups.hpp"
+#include "preferences.hpp"
 #include "service_mode.hpp"
+#include "node_health.hpp"
+#include <winsock2.h>
+#include <iphlpapi.h>
 #include <tuple>
 using namespace ui;
 using std::string;
@@ -16,6 +20,41 @@ QStringList strings(const std::vector<string>& names) {
     for (const auto& name : names)
         result.append(q(name));
     return result;
+}
+// Ignore the app's own TUN and temporary IP leases. The network GUID and
+// gateway are used only to separate samples, never included in diagnostics.
+QString physicalLink() {
+    ULONG bytes = 16384;
+    std::vector<BYTE> storage(bytes);
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        auto first = reinterpret_cast<PIP_ADAPTER_ADDRESSES>(storage.data());
+        const auto code = GetAdaptersAddresses(AF_UNSPEC, GAA_FLAG_INCLUDE_GATEWAYS | GAA_FLAG_SKIP_ANYCAST |
+            GAA_FLAG_SKIP_DNS_SERVER | GAA_FLAG_SKIP_MULTICAST, nullptr, first, &bytes);
+        if (code == ERROR_BUFFER_OVERFLOW) {
+            storage.resize(bytes);
+            continue;
+        }
+        if (code != NO_ERROR)
+            return code == ERROR_NO_DATA ? "offline" : "unknown";
+        auto* best = static_cast<PIP_ADAPTER_ADDRESSES>(nullptr);
+        for (auto* a = first; a; a = a->Next) {
+            if (a->OperStatus != IfOperStatusUp || a->IfType == IF_TYPE_SOFTWARE_LOOPBACK ||
+                a->IfType == IF_TYPE_TUNNEL || !a->FirstGatewayAddress ||
+                (a->FriendlyName && wcscmp(a->FriendlyName, L"MaoLink") == 0))
+                continue;
+            if (!best || a->Ipv4Metric < best->Ipv4Metric)
+                best = a;
+        }
+        if (!best)
+            return "offline";
+        const auto& address = best->FirstGatewayAddress->Address;
+        QByteArray id(reinterpret_cast<const char*>(&best->NetworkGuid), sizeof(GUID));
+        id.append(best->AdapterName);
+        if (address.lpSockaddr)
+            id.append(reinterpret_cast<const char*>(address.lpSockaddr), address.iSockaddrLength);
+        return q(ml::health::digest(id.toStdString()));
+    }
+    return "unknown";
 }
 void copyUsage(account::Result& dst, const account::Result& src) {
     dst.usageAt = src.usageAt;
@@ -34,12 +73,42 @@ QString Window::profilePath() const {
         return testProfilePath;
     return local::dataDir() + "/profile.dpapi";
 }
-bool Window::save() {
+bool Window::loadProfile() {
+    if (network && testProfilePath.isEmpty())
+        return false;
+    const auto before = profileState();
+    try {
+        bool missing = false;
+        const auto stored = local::read(profilePath(), &missing);
+        // Once a read has failed, a temporarily missing file is not a new installation.
+        if (missing && !profileBlocked)
+            return true;
+        if (!stored.is_object() || stored.empty() ||
+            (stored.contains("subscriptions") && !stored.at("subscriptions").is_array()))
+            throw std::runtime_error("本机档案不完整");
+        restoreProfile(stored);
+        profileBlocked = false;
+        return true;
+    } catch (...) {
+        profileBlocked = true;
+        restoreProfile(before);
+        log("无法读取本机档案，已暂停保存。请在订阅管理中重新读取。", Level::Error);
+        return false;
+    }
+}
+bool Window::save(const Json* newPolicy) {
+    if (profileBlocked) {
+        notify("本机档案尚未恢复，未保存更改。请在订阅管理中重新读取");
+        return false;
+    }
     rememberConnection();
     if (network && testProfilePath.isEmpty())
         return true;
     try {
-        local::write(profilePath(), profileState());
+        auto state = profileState();
+        if (newPolicy)
+            state["localPolicy"] = *newPolicy;
+        local::write(profilePath(), state);
         return true;
     } catch (...) {
         notify("当前设置或会话未保存，请检查配置大小和本机数据目录权限");
@@ -63,6 +132,7 @@ Window::Json Window::profileState() const {
                   {"profileGen", data.profileGen},
                   {"mainGroup", data.mainGroup},
                   {"explicitChoice", explicitChoice},
+                  {"selectionExpired", selectionExpired},
                   {"preview", data.preview},
                   {"skipped", data.skipped},
                   {"previewNames", data.previewNames},
@@ -79,6 +149,7 @@ Window::Json Window::profileState() const {
                   {"quotaRemainingPercent", mx::narrow(data.quotaRemainingPercent)},
                   {"unifiedDelay", unifiedDelay},
                   {"probeLimit", probeLimit},
+                  {"smartLevel", smartLevel},
                   {"mode", mode.toStdString()},
                   {"route", route.toStdString()},
                   {"port", port},
@@ -127,7 +198,7 @@ void Window::restoreProfile(const Json& j) {
                  {"account",    "yaml",        "source",       "subscription",   "updated",      "nodeDns",
                   "original",   "routing",     "issue",        "preview",        "previewNames", "skipped",
                   "mainGroup",  "group",       "choice",       "explicitChoice", "auto",         "simple",
-                  "profileGen", "interrupted", "allowLoginTun"})
+                  "profileGen", "interrupted", "allowLoginTun", "selectionExpired"})
                 localOnly.erase(key);
             localOnly["lastConnection"] = Json::object();
             localOnly["activeSubscription"] = -1;
@@ -152,6 +223,7 @@ void Window::restoreProfile(const Json& j) {
     restored.mainGroup = j.value("mainGroup", "");
     restored.profileGen = j.value("profileGen", std::int64_t{});
     explicitChoice = j.value("explicitChoice", false);
+    selectionExpired = j.value("selectionExpired", false);
     restored.preview = j.value("preview", 0);
     restored.skipped = j.value("skipped", 0);
     restored.previewNames = j.value("previewNames", std::vector<string>{});
@@ -167,6 +239,7 @@ void Window::restoreProfile(const Json& j) {
     restored.quotaTotal = str("quotaTotal").toStdWString();
     restored.quotaRemainingPercent = str("quotaRemainingPercent").toStdWString();
     unifiedDelay = j.value("unifiedDelay", true);
+    smartLevel = std::clamp(j.value("smartLevel", 1), 0, 2);
     int limit = j.value("probeLimit", 3);
     probeLimit = limit == 1 || limit == 5 ? limit : 3;
     terms = local::keywords(str("terms"));
@@ -219,11 +292,21 @@ void Window::restoreProfile(const Json& j) {
     }
 }
 void Window::indexNodes() {
+    // A profile reload invalidates pending results, including results for a
+    // new node that happens to reuse an old display name.
+    if (remaining)
+        cancelMeasure();
+    if (explicitChoice)
+        autoOn = false;
     routingError.clear();
     names.clear();
     types.clear();
     groups.clear();
     delays.clear();
+    endpoints.clear();
+    healthNodes.clear();
+    healthUpdated.invalidate();
+    reconfirm = false;
     autoInfo.clear();
     if (!ready()) {
         names = strings(data.previewNames);
@@ -238,6 +321,7 @@ void Window::indexNodes() {
         auto name = q(n.at("name").get<string>());
         names << name;
         auto type = q(n.at("type").get<string>());
+        endpoints[name.toStdString()] = Json::array({n.at("type"), n.value("server", Json()), n.value("port", Json())});
         types[name] = type == "anytls" ? "AnyTLS" : type.toUpper();
     }
     const auto previous = groupName.toStdString();
@@ -278,6 +362,8 @@ void Window::indexNodes() {
             auto expanded = ml::inlineGroups(data.routing.at("proxy-groups"), cfg.at("proxies"), targets,
                                              data.routing.value("inline-providers", Json::object()));
             ml::filterAutomaticGroups(expanded, excludedNames(terms), cfg.at("proxies"));
+            if (!runtime.allowDirectFallback)
+                ml::filterDirectTargets(expanded);
             const auto publicCount = data.routing.at("proxy-groups").size();
             for (size_t i = 0; i < expanded.size(); ++i) {
                 const auto& g = expanded.at(i);
@@ -307,12 +393,25 @@ void Window::indexNodes() {
             groups.clear();
         }
     }
-    if ((!previous.empty() && previous != groupName.toStdString()) ||
-        (!names.contains(choice) && (simple || data.routing.empty()))) {
-        choice.clear();
-        explicitChoice = false;
+    const bool groupChanged = !previous.empty() && previous != groupName.toStdString();
+    const bool expanded = !groups.empty() || simple || !data.routing.contains("proxy-groups") ||
+                          data.routing.at("proxy-groups").empty();
+    const bool missingMember = expanded && !choice.isEmpty() && !displayed().contains(choice);
+    const bool expiredNow = explicitChoice && (groupChanged || missingMember);
+    if (selectionExpired || expiredNow) {
+        // This state belongs to the source. Rebuilding the list, syncing again
+        // or restarting the app must never promote the default to a new pin.
+        selectionExpired = true;
+        interrupted.clear();
+        lastConnection.clear();
+        autoOn = false;
+        information = ui::caption("原节点已不在该组，请重新选择");
+        if (expiredNow) {
+            log(information, Level::Warning);
+            notify(information);
+        }
     }
-    if (urlTest(groupName) && !choice.isEmpty() && !displayed().contains(choice)) {
+    if (selectionExpired || groupChanged || missingMember) {
         choice.clear();
         explicitChoice = false;
     }
@@ -335,9 +434,22 @@ void Window::indexNodes() {
             groupName = automatic.first();
     }
 }
+void Window::refreshRoutingChoices() {
+    // A warm core's implicit selection belongs to the old policy. Rebuild
+    // from the subscription before showing the next default or connecting.
+    const auto previous = choice;
+    if (!explicitChoice && !autoOn)
+        choice.clear();
+    indexNodes();
+    if (choice != previous)
+        save(); // Do not resurrect the old implicit choice after a restart.
+    refreshTray();
+}
 QString Window::selected() const {
     if (!ready())
         return "等待同步可用配置";
+    if (selectionExpired)
+        return ui::caption("请选择节点");
     if (!choice.isEmpty())
         return choice;
     for (auto& g : groups)
@@ -405,8 +517,64 @@ void Window::accept(account::Result result, bool account, QString url, QString l
         applySubscription(std::move(next), index, std::move(result), same, true);
         return;
     }
+    // A first import can still be inspected in single-group mode. Replacements
+    // must pass validation before either the active or cached snapshot is lost.
+    if (fromCache || !result.files.count || (!ready() && cachedAccount.archive.isEmpty())) {
+        applyAccount(std::move(result), loginBase, loginEmail, fromCache);
+        return;
+    }
+    // Match the routing mode that applyAccount will restore. A different login
+    // must never inherit the previous account's opt-out from subscription rules.
+    const bool sameAccount = loginBase.isEmpty() || (loggedIn() && loginBase == base && loginEmail == email);
+    const bool flat = sameAccount &&
+                      (accountSource ? simple : !cachedAccount.archive.isEmpty() && cachedAccount.simple);
+    const auto testRoot = !network ? QString{} : testProfilePath.isEmpty() ? QDir::tempPath()
+                                                                         : QFileInfo(testProfilePath).absolutePath();
+    task([this, candidate = std::move(result), loginBase, loginEmail, core = chosenCore(), testRoot, flat,
+          savedPort = port, exclusions = terms, unified = unifiedDelay, checkPolicy = policy, opts = runtime]() mutable {
+        try {
+            std::set<string> excluded;
+            if (!flat && !exclusions.isEmpty() && candidate.routing.contains("proxy-groups")) {
+                const auto cfg = Json::parse(candidate.files.yaml);
+                for (const auto& node : cfg.at("proxies")) {
+                    const auto& name = node.at("name").get_ref<const string&>();
+                    if (local::excluded(exclusions, q(name)))
+                        excluded.insert(name);
+                }
+            }
+            ml::Engine verifier;
+            if (!testRoot.isEmpty())
+                verifier.setTestCoreHome(testRoot.toStdWString());
+            verifier.setCore(core);
+            verifier.start(candidate.files.yaml, savedPort, "rule", false, flat ? Json::object() : candidate.routing,
+                           {}, true, excluded, unified, candidate.nodeDns, checkPolicy, candidate.mainGroup, true, opts);
+        } catch (const std::exception&) {
+            // Keep any rotated token and usage. A rejected candidate never
+            // authorizes deleting the last working profile or its cached copy.
+            candidate.files = {};
+            candidate.clearedProfile = false;
+            candidate.issue = L"新配置未通过内核校验，请检查分组、规则及内核设置后重新同步。";
+        }
+        return [this, result = std::move(candidate), loginBase, loginEmail]() mutable {
+            applyAccount(std::move(result), loginBase, loginEmail, false);
+        };
+    });
+}
+void Window::applyAccount(account::Result result, QString loginBase, QString loginEmail, bool fromCache) {
+    if (connected())
+        return;
     const bool fresh = !loginBase.isEmpty();
     const bool sameLogin = fresh && loggedIn() && loginBase == base && loginEmail == email;
+    if (fresh && !sameLogin && loggedIn() && !result.files.count &&
+        ((accountSource && ready()) || !cachedAccount.archive.isEmpty())) {
+        // Never attach another account's credentials to the retained snapshot.
+        interrupted.clear();
+        information = "未能取得新账号的可用配置，已保留原账号及其配置。" + q(result.issue);
+        log(information, Level::Warning);
+        render(Profile);
+        notify(information);
+        return;
+    }
     const auto updateIdentity = [&] {
         auto fields = std::tie(data.token, data.plan, data.expire, data.resetAt, data.resetDays, data.usageAt,
                                data.used, data.left, data.quotaUsed,
@@ -487,7 +655,7 @@ void Window::accept(account::Result result, bool account, QString url, QString l
     // Commit the new account and its source as one operation. A full disk or a
     // locked profile must not leave the UI on a different login from the file.
     auto fields = std::tie(activeSubscription, cachedAccount, base, email, subscription, updated, accountSource,
-                           choice, groupName, autoOn, explicitChoice, simple, lastConnection, allowLoginTun);
+                           choice, groupName, autoOn, explicitChoice, selectionExpired, simple, lastConnection, allowLoginTun);
     const auto previous = std::apply([](const auto&... values) { return std::make_tuple(values...); }, fields);
     activeSubscription = -1;
     if (fresh) {
@@ -498,7 +666,9 @@ void Window::accept(account::Result result, bool account, QString url, QString l
     const bool unchanged = sameSource && running && engine.running() && ready() &&
                            data.files.yaml == result.files.yaml && data.mainGroup == result.mainGroup &&
                            data.routing == result.routing && data.nodeDns == result.nodeDns;
-    if (!sameSource || !result.files.count || (simple && result.routing.empty())) {
+    if (!sameSource || !result.files.count) {
+        if (!sameSource)
+            selectionExpired = false;
         lastConnection.clear();
         allowLoginTun = false;
         choice.clear();
@@ -506,14 +676,19 @@ void Window::accept(account::Result result, bool account, QString url, QString l
         groupName.clear();
         autoOn = false;
         simple = false;
-        if (!sameSource && !fresh && result.files.count && !cachedAccount.archive.isEmpty()) {
+        if (!sameSource && (!fresh || sameLogin) && result.files.count && !cachedAccount.archive.isEmpty()) {
             groupName = cachedAccount.group;
             choice = cachedAccount.choice;
             explicitChoice = cachedAccount.pinned;
+            selectionExpired = cachedAccount.selectionExpired;
             autoOn = cachedAccount.automatic;
-            simple = cachedAccount.simple && !result.routing.empty();
+            simple = cachedAccount.simple;
         }
     }
+    // Losing the overlay does not change account identity. Keep the pin until
+    // indexNodes can check its membership in the new list, regardless of order.
+    if (result.routing.empty())
+        simple = false;
     accountSource = true;
     subscription.clear();
     updated = fromCache ? cachedAccount.updated : result.files.count ? QDateTime::currentMSecsSinceEpoch() : 0;
@@ -537,7 +712,10 @@ void Window::accept(account::Result result, bool account, QString url, QString l
     stats = {};
     history.clear();
     filter.clear();
+    const bool alreadyExpired = selectionExpired;
     indexNodes();
+    if (selectionExpired && !alreadyExpired)
+        save(); // Replace the old pin in the newly committed snapshot.
     log(fromCache ? "已载入上次保存的账号配置"
                   : QString("账号同步完成，可用节点 %1 个，跳过 %2 条").arg(data.files.count).arg(data.skipped));
     render(fresh ? Home : page);
@@ -553,6 +731,10 @@ void Window::accept(account::Result result, bool account, QString url, QString l
 }
 void Window::refreshUsage(bool manual) {
     if (ending || busy || usagePending || !accountActive() || page != Profile)
+        return;
+    // Usage shares the direct appsync transport and can rotate the account
+    // token. Keep the last sample while startup is waiting for the guard.
+    if (!manual && usageRefreshPaused())
         return;
     const auto now = QDateTime::currentMSecsSinceEpoch();
     if (!manual && (!isVisible() || isMinimized() || lightweight || now < nextUsage ||
@@ -602,9 +784,11 @@ void Window::refreshUsage(bool manual) {
                 notify("刷新用量失败，已保留上次数据");
         }, false);
 }
-void Window::sync() {
+void Window::sync(bool startup) {
     if (!loggedIn() || connected())
         return;
+    if (!startup)
+        cancelStartupRecovery();
     if (usagePending) {
         notify("正在刷新用量，请稍后再同步");
         return;
@@ -655,6 +839,10 @@ void Window::exportFile(int which) {
     });
 }
 void Window::logout() {
+    if (profileBlocked) {
+        notify("请先在订阅管理中重新读取本机档案");
+        return;
+    }
     if (loggedIn() && !accountSource) {
         if (busy || !confirm(this, "退出猫猫云", "将清除本机的账号、套餐信息和账号缓存。当前订阅和连接会保留。"))
             return;
@@ -697,6 +885,7 @@ void Window::logout() {
         accountSource = false;
         autoOn = false;
         explicitChoice = false;
+        selectionExpired = false;
         simple = false;
         subscription.clear();
         lastConnection.clear();
@@ -724,6 +913,7 @@ void Window::logout() {
             choice = entry.choice;
             groupName = entry.group;
             explicitChoice = entry.pinned;
+            selectionExpired = entry.selectionExpired;
             autoOn = entry.automatic;
             simple = entry.simple;
             break;
@@ -781,8 +971,12 @@ void Window::toggleRouting() {
 // WFP filters survive an unexpected process exit and even a stopped service.
 // An unavailable control pipe never proves that a previous block was removed.
 void Window::recordGuard(std::optional<bool> verified, bool requested) {
+    if (verified == false && guardPending)
+        cancelStartupRecovery();
     guardConfirmed = verified.value_or(false);
     guardPending = verified.value_or(guardPending || requested);
+    if (!guardPending)
+        guardWarningQueued = false;
     if (network)
         return;
     try {
@@ -794,6 +988,18 @@ void Window::recordGuard(std::optional<bool> verified, bool requested) {
     } catch (...) {
         log("无法保存网络保护状态", Level::Warning);
     }
+}
+void Window::warnPendingGuard() {
+    guardWarningQueued = false;
+    if (!guardPending || connected() || !quietLogin || isVisible() || ending)
+        return;
+    // Windows can run our login entry before Explorer creates its tray.
+    if (!tray) {
+        guardWarningQueued = true;
+        return;
+    }
+    tray->showMessage("MaoLink", ui::caption("网络保护可能仍在生效，请重新连接或在设置中解除保护"),
+                      QSystemTrayIcon::Warning, 8000);
 }
 void Window::reconcileGuard() {
     if (network || running || busy)
@@ -844,6 +1050,7 @@ bool Window::prepareConnection(Done after, bool confirmedTun, bool restoring) {
                 render(page);
                 return;
             }
+            refreshRoutingChoices();
             log("已选择免安装的用户模式，允许直连回退");
         }
         information.clear();
@@ -852,7 +1059,12 @@ bool Window::prepareConnection(Done after, bool confirmedTun, bool restoring) {
     };
     // An unprivileged first connection needs neither the broker nor UAC.
     if (!service && !useService) {
-        connectWithChoice();
+        // A strict warm-up has a filtered global configuration. A user-mode
+        // connection must load the original selectors and routing preference.
+        if (running)
+            disconnectCore(connectWithChoice, StopReason::Restart);
+        else
+            connectWithChoice();
         return false;
     }
     auto proceed = [this, state, useService, connectWithChoice] {
@@ -883,6 +1095,13 @@ bool Window::prepareConnection(Done after, bool confirmedTun, bool restoring) {
 void Window::launch(bool connectNow, Done after, bool confirmedTun, Json recovery) {
     if (busy || !ready() || connected())
         return;
+    if (selectionExpired) {
+        if (connectNow || after) {
+            navigate(Nodes);
+            notify(ui::caption("原节点已不在该组，请重新选择"));
+        }
+        return;
+    }
     if (ml::serviceMode::operationPending()) {
         notify("服务操作尚未完成，请稍后启动内核");
         return;
@@ -918,18 +1137,29 @@ void Window::launch(bool connectNow, Done after, bool confirmedTun, Json recover
     // The broker installs the guard after local configuration and port validation.
     // On a failed handshake, query only after releasing the exclusive session pipe.
     auto failedGuard = std::make_shared<std::optional<bool>>();
+    const bool freshGuard = protectNetwork && !guardPending;
     if (protectNetwork)
         ml::serviceMode::resetGuardRequest();
     task(
-        [this, tun, system, preferred, key, connectNow, after, recovery, protectNetwork, failedGuard, build = chosenCore(), opts = runtime] {
+        [this, tun, system, preferred, key, connectNow, after, recovery, protectNetwork, failedGuard,
+         freshGuard, build = chosenCore(), opts = runtime] {
+            bool proxyApplied = false;
             try {
+                const bool restoring = !recovery.empty();
+                const auto proxyStart = !restoring ? local::ProxyStart::Manual
+                                      : loginLaunch ? local::ProxyStart::Login : local::ProxyStart::Recovery;
+                if (system)
+                    local::preflightProxy(proxyStart);
                 const bool newSession = !engine.running() || tun || protectNetwork;
                 bool rolledBack = false;
                 auto start = [&] {
                     engine.start(data.files.yaml, port, mode.toStdString(), tun,
                                  simple ? Json::object() : data.routing, key, true,
-                                 simple ? std::set<string>{} : excludedNames(terms), unifiedDelay, data.nodeDns,
-                                 policy, data.mainGroup, false, opts, protectNetwork);
+                                 excludedNames(terms), unifiedDelay, data.nodeDns,
+                                 policy, data.mainGroup, false, opts, protectNetwork,
+                                 explicitChoice ? preferred : string{},
+                                 restoring ? recovery.at("type").get<string>() : string{},
+                                 !connectNow && !opts.allowDirectFallback, autoOn);
                 };
                 if (newSession) {
                     engine.setCore(build);
@@ -962,7 +1192,6 @@ void Window::launch(bool connectNow, Done after, bool confirmedTun, Json recover
                 const bool kernelSelection = std::any_of(selectors.begin(), selectors.end(), [](const auto& g) {
                     return g.type == "URLTest";
                 });
-                const bool restoring = !recovery.empty();
                 if (restoring) {
                     const auto it = std::find_if(selectors.begin(), selectors.end(),
                                                  [&](const auto& g) { return g.name == key; });
@@ -993,10 +1222,13 @@ void Window::launch(bool connectNow, Done after, bool confirmedTun, Json recover
                     throw std::runtime_error("未能选中原节点，已取消自动重连");
                 if (tun)
                     engine.enableTun();
-                if (system)
-                    local::enableProxy(port, !restoring    ? local::ProxyStart::Manual
-                                             : loginLaunch ? local::ProxyStart::Login
-                                                           : local::ProxyStart::Recovery);
+                if (system) {
+                    // The broker independently checks that this lease created the block.
+                    local::takeOverProxy(proxyStart, freshGuard,
+                                         [this, proxyStart] { return local::prepareProxy(port, proxyStart); },
+                                         local::enableProxy, [this] { engine.cancelProxyStart(); });
+                    proxyApplied = true;
+                }
                 if (!engine.running())
                     throw std::runtime_error("内核意外退出");
                 return [this, actual = std::move(actual), group, selectedName, connectNow, after, newSession,
@@ -1021,6 +1253,7 @@ void Window::launch(bool connectNow, Done after, bool confirmedTun, Json recover
                     }
                     choice = q(selectedName);
                     if (connectNow) {
+                        guardWarningQueued = false;
                         if (protectNetwork) {
                             recordGuard(true);
                             log("严格防泄漏已启用 · 非代理网络连接将被 Windows 拦截");
@@ -1043,7 +1276,7 @@ void Window::launch(bool connectNow, Done after, bool confirmedTun, Json recover
                         measure(true);
                 };
             } catch (...) {
-                if (system && !protectNetwork) {
+                if (proxyApplied && !protectNetwork) {
                     try {
                         local::restoreProxy();
                     } catch (...) {
@@ -1057,10 +1290,11 @@ void Window::launch(bool connectNow, Done after, bool confirmedTun, Json recover
         },
         [this, failedGuard, protectNetwork](QString e) {
             running = false;
-            if (protectNetwork && ml::serviceMode::guardRequested()) {
+            if (protectNetwork && ml::serviceMode::guardRequested())
                 recordGuard(*failedGuard, true);
-                if (guardPending)
-                    e += "。网络可能仍被保护，请在设置管理中重新连接或解除保护";
+            if (guardPending) {
+                e += "。 " + ui::caption("网络保护可能仍在生效，请重新连接或在设置中解除保护");
+                warnPendingGuard();
             }
             connectedAt = 0;
             const bool incompatible = !simple && !data.routing.empty() && e.startsWith("订阅分流");
@@ -1144,6 +1378,9 @@ void Window::disconnectCore(Done after, StopReason reason) {
 void Window::selectNode(QString node, bool automatic) {
     if (busy || !ready() || (automatic && node == selected()) || !displayed().contains(node))
         return;
+    if (automatic && (!autoOn || !running || explicitChoice || hasAutoGroup() ||
+                      !types.contains(node) || local::excluded(terms, node)))
+        return;
     if (!runtime.allowDirectFallback && ml::directTarget(node.toStdString())) {
         notify("严格保护禁止直连，请选择代理节点或代理组");
         return;
@@ -1152,6 +1389,9 @@ void Window::selectNode(QString node, bool automatic) {
         cancelMeasure();
     if (!running) {
         choice = node;
+        if (selectionExpired)
+            information.clear();
+        selectionExpired = false;
         for (auto& g : groups)
             if (q(g.name) == groupName) {
                 g.now = node.toStdString();
@@ -1204,6 +1444,9 @@ void Window::resumeUrlTest() {
         return;
     cancelMeasure();
     if (!running) {
+        if (selectionExpired)
+            information.clear();
+        selectionExpired = false;
         for (auto& g : groups)
             if (q(g.name) == groupName) {
                 g.fixed.clear();
@@ -1261,17 +1504,21 @@ void Window::setAuto(bool enabled, QString text, bool run) {
     auto apply = [this, next, enabled, run, reload, retry] {
         const bool changed = terms != next;
         terms = next;
-        if (urlTest(groupName) && types.contains(choice) && local::excluded(terms, choice)) {
-            choice.clear();
-            explicitChoice = false;
-        }
         if (changed && !running)
             indexNodes();
         if (enabled || autoOn)
             explicitChoice = false;
         autoOn = enabled;
+        if (enabled && selectionExpired) {
+            selectionExpired = false;
+            information.clear();
+        }
         autoInfo.clear();
         save();
+        if (selectionExpired) {
+            render(Nodes);
+            return;
+        }
         if (reload || retry || (enabled && !running)) {
             launch(false);
             return;
@@ -1288,6 +1535,7 @@ void Window::setAuto(bool enabled, QString text, bool run) {
         apply();
 }
 void Window::cancelMeasure() {
+    reconfirm = false;
     liveNode.clear();
     measuredNode.clear();
     measuredAt.invalidate();
@@ -1295,6 +1543,114 @@ void Window::cancelMeasure() {
     remaining = 0;
     optimizing = false;
     repeat.stop();
+}
+void Window::pollLink(bool force) {
+    if (!force && linkPoll.isValid() && linkPoll.elapsed() < 5000)
+        return;
+    linkPoll.start();
+    const auto next = network ? QStringLiteral("test") : physicalLink();
+    if (healthLink.isEmpty()) {
+        healthLink = next;
+        return;
+    }
+    if (healthLink == next)
+        return;
+    healthLink = next;
+    cancelMeasure();
+    delays.clear();
+    healthUpdated.invalidate();
+    linkSettling.start();
+    autoInfo = next == "offline" ? "未检测到默认网关，暂停记录健康度"
+               : autoOn && running ? "网络已切换，稳定后将自动复测"
+                                   : "网络已切换，已更新当前网络的健康度";
+    if (autoOn && running && next != "offline")
+        repeat.start(8100);
+    if (page == Nodes && gridArea) {
+        refreshHealth();
+        drawGrid();
+        if (autoLabel)
+            autoLabel->setText(autoInfo);
+        if (pingButton) {
+            pingButton->setEnabled(!candidates({}).isEmpty());
+            pingButton->setText("全部测速");
+        }
+    }
+}
+void Window::persistHealth() {
+    if (healthBlocked || healthPath.isEmpty())
+        return;
+    // Keep disk I/O and DPAPI off the UI thread. Serialize writes so a slower
+    // earlier save can never overwrite a later round or a user-initiated clear.
+    task([path = healthPath, copy = healthCache]() -> Done {
+        local::write(path, copy);
+        return {};
+    }, [this](QString) {
+        log("节点健康度无法保存，暂时仅保留在内存中", Level::Warning);
+        notify("无法保存节点健康度，请检查本机存储");
+    }, false, &healthWrites);
+}
+void Window::refreshHealth(const QStringList& measured) {
+    if (!healthLoaded) {
+        healthWrites.setMaxThreadCount(1);
+        healthLoaded = true;
+        if (!network) {
+            try {
+                healthPath = local::dataDir() + "/node-health.dpapi";
+                healthCache = local::read(healthPath);
+            } catch (...) {
+                healthBlocked = true;
+                log("本机测速历史未能读取，清空历史后可恢复保存", Level::Warning);
+            }
+        }
+    }
+    const bool smart = !measured.isEmpty() && optimizing && autoOn && !explicitChoice && !hasAutoGroup();
+    const bool transient = (linkSettling.isValid() && linkSettling.elapsed() < 8000) || healthLink == "offline";
+    Json round = Json::object();
+    if (!transient)
+        for (const auto& name : measured)
+            round[name.toStdString()] = delays.value(name);
+    auto source = accountSource ? base + "/" + email : subscription;
+    if (!accountSource && activeSubscription >= 0 && activeSubscription < subscriptions.size()) {
+        const auto& current = subscriptions.at(activeSubscription);
+        // Pasted subscriptions and merged snapshots can be renamed and their
+        // old display names reused. A library ID survives renaming and sorting.
+        source = !current.url.isEmpty() ? current.url : !current.file.isEmpty() ? current.file : current.libraryId;
+    }
+    Json request = {{"now", QDateTime::currentSecsSinceEpoch()}, {"smart", smart && !transient},
+                    {"scope", Json::array({source.toStdString(), healthLink.toStdString(), unifiedDelay})},
+                    {"current", selected().toStdString()}, {"confirmed", reconfirm}, {"level", smartLevel},
+                    {"round", std::move(round)}, {"endpoints", endpoints}};
+    Json report;
+    try {
+        report = ml::health::update(healthCache, request);
+    } catch (...) {
+        healthBlocked = true;
+        log("本机测速历史无效，清空历史后可恢复保存", Level::Warning);
+        report = ml::health::update(Json::object(), request);
+    }
+    const bool changed = healthCache != report.at("history") &&
+                         (!healthCache.empty() || !report.at("history").at("records").empty());
+    healthCache = std::move(report.at("history"));
+    healthNodes = std::move(report.at("nodes"));
+    healthUpdated.start();
+    if (changed)
+        persistHealth();
+    if (measured.isEmpty())
+        return;
+    autoInfo = transient ? "网络尚未稳定，本轮未计入健康度" : q(report.at("reason").get<string>());
+    if (healthBlocked)
+        autoInfo += " · 历史无法保存";
+    if (smart) {
+        const auto result = q(report.at("pick").get<string>());
+        const bool deferred = busy && !result.isEmpty();
+        reconfirm = report.value("retry", false);
+        if (!result.isEmpty() && !deferred)
+            selectNode(result, true);
+        if (healthLink != "offline")
+            repeat.start(deferred ? 3000 : reconfirm || transient ? 12000 : 300000);
+    } else if (autoOn && !repeat.isActive()) {
+        repeat.start(300000);
+    }
 }
 void Window::compareDelay(const QString& node) {
     if (busy || ending || !types.contains(node))
@@ -1340,7 +1696,7 @@ void Window::compareDelay(const QString& node) {
         [finish](QString) { finish(-1, -1); }, false, &probes);
 }
 void Window::measure(bool automatic) {
-    if (ending || !ready() || (automatic && (!autoOn || hasAutoGroup())))
+    if (ending || !ready() || (automatic && (!autoOn || explicitChoice || hasAutoGroup())))
         return;
     if (busy || remaining) {
         if (automatic && autoOn)
@@ -1351,14 +1707,19 @@ void Window::measure(bool automatic) {
         launch(false, [this, automatic] { measure(automatic); });
         return;
     }
+    pollLink(true);
+    if (automatic) {
+        if (healthLink == "offline")
+            return;
+        const auto wait = linkSettling.isValid() ? 8000 - linkSettling.elapsed() : 0;
+        if (wait > 0) {
+            repeat.start(int(std::min<qint64>(wait, 8000)) + 300);
+            return;
+        }
+    }
     auto list = candidates(automatic ? terms : QStringList{});
     if (list.isEmpty()) {
         notify("没有可测速的候选节点");
-        return;
-    }
-    if (automatic && !list.contains(selected())) {
-        selectNode(list.first(), true);
-        repeat.start(1000);
         return;
     }
     const int id = ++generation;
@@ -1366,6 +1727,8 @@ void Window::measure(bool automatic) {
     optimizing = automatic;
     if (automatic)
         repeat.stop();
+    else
+        reconfirm = false;
     log(QString("测速开始，共 %1 个节点").arg(list.size()), Level::Debug);
     for (const auto& name : list) {
         delays.remove(name);
@@ -1388,36 +1751,31 @@ void Window::nextProbe(std::shared_ptr<QStringList> queue, int id) {
         if (ending || generation != id)
             return;
         delays[name] = ms;
+        // The overview uses the same HTTPS check. Reuse the current round
+        // instead of scheduling another connection to this node.
+        if (connected() && name == liveNode) {
+            measuredAt.start();
+            measuredNode = name;
+            measuredMs = ms;
+        }
         --remaining;
         if (!queue->isEmpty())
             nextProbe(queue, id);
         if (pingButton)
             pingButton->setText(remaining ? QString("剩余 %1").arg(remaining) : "全部测速");
         updateDelayLabel(name);
-        if (gridArea && sort) {
-            if (!remaining)
-                reorderGrid();
-            else if (!sortRefresh.isActive())
-                sortRefresh.start();
-        }
+        if (gridArea && sort == 1 && remaining && !sortRefresh.isActive())
+            sortRefresh.start();
         if (remaining)
             return;
         if (pingButton)
             pingButton->setEnabled(true);
-        if (optimizing && autoOn) {
-            auto result = local::best(candidates(terms), delays, selected());
-            autoInfo = result.isEmpty()
-                           ? "候选节点测速均失败，5 分钟后重试"
-                           : QString("已优选 %1 · %2 ms · 5 分钟后复测").arg(result).arg(delays[result]);
-            auto deferred = busy && !result.isEmpty();
-            if (!result.isEmpty() && !deferred)
-                selectNode(result, true);
-            repeat.start(deferred ? 3000 : 300000);
-        } else {
-            autoInfo = "本轮测速已完成";
-            if (autoOn && !repeat.isActive())
-                repeat.start(300000);
-        }
+        pollLink(true);
+        if (id != generation)
+            return;
+        refreshHealth(candidates(optimizing ? terms : QStringList{}));
+        if (gridArea)
+            drawGrid();
         optimizing = false;
         if (autoLabel)
             autoLabel->setText(autoInfo);
@@ -1432,7 +1790,7 @@ void Window::nextProbe(std::shared_ptr<QStringList> queue, int id) {
 }
 void Window::probeOverview() {
     if (!connected() || page != Home || effectiveMode() == "direct" || !isVisible() || isMinimized() ||
-        lightweight || overviewProbing || !types.contains(liveNode))
+        lightweight || overviewProbing || remaining || !types.contains(liveNode))
         return;
     if (measuredNode == liveNode && measuredAt.isValid() && measuredAt.elapsed() < 30000)
         return;
@@ -1456,6 +1814,13 @@ void Window::tick() {
     metrics();
     refreshDueSubscription();
     refreshUsage(false);
+    if (!ending && ready() && ((autoOn && running) || remaining || (page == Nodes && isVisible()))) {
+        pollLink();
+        if (page == Nodes && gridArea && !remaining && healthUpdated.isValid() && healthUpdated.elapsed() > 900000) {
+            refreshHealth();
+            drawGrid();
+        }
+    }
     if (!running || busy || sampling || ending)
         return;
     if (!engine.running()) {

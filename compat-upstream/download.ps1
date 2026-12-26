@@ -35,12 +35,12 @@ function Assert-MihomoFile([string]$File, [string]$Expected) {
     }
 }
 
-function Invoke-MihomoInfo([ValidateSet('-v','-h')][string]$Flag) {
-    Assert-MihomoFile $exePath $exeHash
+function Invoke-MihomoInfo([string]$Image, [ValidateSet('-v','-h')][string]$Flag) {
+    Assert-MihomoFile $Image $exeHash
     $proc = [Diagnostics.Process]::new()
     try {
         $info = $proc.StartInfo
-        $info.FileName = $exePath
+        $info.FileName = $Image
         $info.Arguments = $Flag
         $info.WorkingDirectory = $PSScriptRoot
         $info.UseShellExecute = $false
@@ -125,5 +125,15 @@ Write-Output "Source: $download"
 Write-Output "ZIP SHA256: $zipHash"
 Write-Output "EXE SHA256: $exeHash"
 Write-Output "Path: $exePath"
-Invoke-MihomoInfo -Flag '-v'
-Invoke-MihomoInfo -Flag '-h'
+# The versioned upstream file is a build input. Even the CLI smoke tests
+# run a short-named, verified copy, just like the release packages.
+$probeDir = New-Item -ItemType Directory -Path (Join-Path $PSScriptRoot ('.probe-' + [guid]::NewGuid().ToString('N')))
+$probe = Join-Path $probeDir.FullName 'mihomo.exe'
+try {
+    [IO.File]::Copy($exePath, $probe, $false)
+    Invoke-MihomoInfo -Image $probe -Flag '-v'
+    Invoke-MihomoInfo -Image $probe -Flag '-h'
+} finally {
+    [IO.File]::Delete($probe)
+    [IO.Directory]::Delete($probeDir.FullName, $false)
+}

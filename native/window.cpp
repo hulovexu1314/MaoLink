@@ -71,6 +71,9 @@ Window::Window(account::Transport transport, bool login)
             useConcord = developerOptions && prefs.value("coreBackend").toString() == "concord";
             glass = prefs.value("glass", true).toBool();
             sidebarCollapsed = prefs.value("sidebarCollapsed", width() < 840).toBool();
+            homeModules = prefs.value("homeModules", int(DefaultHome)).toInt() & (DefaultHome | HomeFlows);
+            if (!(homeModules & HomeStats))
+                homeModules &= ~HomeChart;
             themeSchedule.read(prefs);
             const auto saved = prefs.value("theme").toString();
             if (saved == "light" || saved == "dark")
@@ -91,18 +94,16 @@ Window::Window(account::Transport transport, bool login)
         } catch (...) {
             warn("自动恢复系统代理失败，请检查 Windows 代理设置。");
         }
-        try {
-            restoreProfile(local::read(profilePath()));
-        } catch (...) {
-            warn("无法读取之前的本机数据，请重新登录或导入。");
-        }
+        loadProfile();
     }
     updateGlass();
     log("MaoLink " + QCoreApplication::applicationVersion() + " 已启动 · " + coreName());
     render(ready() ? Home : Profile);
     pulse.start();
-    if (!network)
+    if (!network && !profileBlocked)
         QTimer::singleShot(0, this, [this, restoredProxy] { beginStartup(restoredProxy); });
+    else if (!network && guardPending)
+        warnPendingGuard(); // A failed profile read also prevents automatic recovery.
 }
 void Window::installTray() {
     if (ending || tray || network)
@@ -124,6 +125,8 @@ void Window::installTray() {
     });
 
     refreshTray();
+    if (guardWarningQueued)
+        warnPendingGuard();
     if (loginLaunch && autoLight && !isVisible())
         idleLight.start();
 }
@@ -444,6 +447,8 @@ void Window::task(Work work, Failure failure, bool exclusive, QThreadPool* queue
     }));
 }
 void Window::render(Page next) {
+    if (profileBlocked && (next == Login || next == Import || next == Register || next == Reset))
+        next = Profile;
     if ((next == Devices && !accountFeatures().devices) || (next == Service && !accountFeatures().services))
         next = Profile;
     if (page != next)

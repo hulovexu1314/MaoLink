@@ -24,6 +24,7 @@ void filterAutomaticGroups(nlohmann::json& groups, const std::set<std::string>& 
 inline bool directTarget(const std::string& target) {
     return target == "DIRECT" || target == "COMPATIBLE" || target == "PASS" || target == "PASS-RULE";
 }
+void filterDirectTargets(nlohmann::json& groups);
 void proxyOnly(nlohmann::json& config, const std::vector<std::string>& selectors,
                const std::string& active, const std::string& landing);
 } // namespace ml

@@ -113,7 +113,8 @@ QString openTerminal(int port, int shell) {
     return {};
 }
 
-QWidget* terminalControls(int port, bool enabled, int shell, std::function<void(bool, int)> changed,
+QWidget* terminalControls(int port, bool enabled, int shell, std::function<bool()> ready,
+                          std::function<void(bool, int)> changed,
                           std::function<void(int)> open, std::function<void(QString)> notify) {
     auto* panel = new QWidget;
     panel->setObjectName("terminalControls");
@@ -135,6 +136,10 @@ QWidget* terminalControls(int port, bool enabled, int shell, std::function<void(
         "",
         [=] {
             const bool use = toggle->isChecked();
+            if (use && !ready()) {
+                notify(caption("请先建立受保护的连接，再使用终端代理"));
+                return;
+            }
             const auto text = terminal::command(port, list->currentIndex(), use);
             if (text.isEmpty()) {
                 notify("本地代理端口无效，请检查端口设置");
@@ -166,10 +171,11 @@ QWidget* terminalControls(int port, bool enabled, int shell, std::function<void(
         toggle->style()->polish(toggle);
         copy->setText(use ? "复制命令" : "复制清除命令");
         bindCaption(copy);
-        copy->setToolTip(terminal::command(port, list->currentIndex(), use));
+        const auto hint = caption("请先建立受保护的连接，再使用终端代理");
+        copy->setToolTip(use && !ready() ? hint : terminal::command(port, list->currentIndex(), use));
         launch->setVisible(use);
         launch->setEnabled(use);
-        launch->setToolTip("打开带代理的新 " + (list->currentIndex() == 2 ? "Git Bash" : list->currentText()));
+        launch->setToolTip(!ready() ? hint : "打开带代理的新 " + (list->currentIndex() == 2 ? "Git Bash" : list->currentText()));
     };
     refresh();
     auto update = [=] {

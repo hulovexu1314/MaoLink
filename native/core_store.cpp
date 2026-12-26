@@ -12,6 +12,7 @@
 
 namespace ml::core {
 namespace {
+constexpr qint64 maxImageBytes = 192 * 1024 * 1024;
 QString manifest(const QString& root) {
     return root + "/installed.dpapi";
 }
@@ -30,7 +31,42 @@ CoreImage build(const QString& root, const QString& tag, const QByteArray& diges
     require(download::newer(tag, bundledCoreVersion) && digest.size() == 64 &&
                 hex.match(QString::fromLatin1(digest)).hasMatch(),
             "内核版本或校验记录无效");
-    return {tag, root + "/mihomo-" + tag + "-" + QString::fromLatin1(digest.left(16)) + ".exe", digest};
+    // Isolate releases without making their version and hash part of the image name.
+    const auto folder = root + "/mihomo-" + tag + "-" + QString::fromLatin1(digest.left(16));
+    require(QDir().mkpath(folder), "无法创建内核版本目录");
+    checkFolder(folder);
+    return {tag, folder + "/" + QString::fromWCharArray(MihomoBackend::executable), digest};
+}
+void checkFile(const QString& path) {
+    const auto flags = GetFileAttributesW(QDir::toNativeSeparators(path).toStdWString().c_str());
+    const auto size = QFileInfo(path).size();
+    require(flags != INVALID_FILE_ATTRIBUTES &&
+                !(flags & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) && size > 0 &&
+                size <= maxImageBytes,
+            "更新内核文件缺失或无效");
+}
+void migrate(const CoreImage& next) {
+    // Older clients still use <folder>.exe. Leave it and the DPAPI manifest
+    // intact for rollback. Never run it, even when migration fails.
+    const auto legacy = QFileInfo(next.file).path() + ".exe";
+    checkFile(legacy);
+    QFile input(legacy);
+    QSaveFile output(next.file);
+    output.setDirectWriteFallback(false);
+    constexpr auto error = "无法迁移旧版内核，请检查文件完整性和目录权限";
+    require(input.open(QIODevice::ReadOnly) && !QFileInfo(next.file).isSymLink() &&
+                output.open(QIODevice::WriteOnly),
+            error);
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    qint64 total = 0;
+    while (!input.atEnd()) {
+        const auto chunk = input.read(65536);
+        total += chunk.size();
+        require(!chunk.isEmpty() && total <= maxImageBytes && output.write(chunk) == chunk.size(), error);
+        hash.addData(chunk);
+    }
+    require(input.error() == QFileDevice::NoError && hash.result().toHex() == next.digest && output.commit(),
+            error);
 }
 } // namespace
 CoreImage load(const QString& dir) {
@@ -42,9 +78,9 @@ CoreImage load(const QString& dir) {
     if (tag == bundledCoreVersion || download::newer(bundledCoreVersion, tag))
         return {};
     auto next = build(dir, tag, QByteArray::fromStdString(info.at("digest").get<std::string>()));
-    const QFileInfo file(next.file);
-    require(file.isFile() && !file.isSymLink() && file.size() > 0 && file.size() <= 192 * 1024 * 1024,
-            "更新内核文件缺失或无效");
+    if (!QFile::exists(next.file))
+        migrate(next);
+    checkFile(next.file);
     // Engine rechecks the complete SHA-256 under a non-writable handle before every launch.
     return next;
 }

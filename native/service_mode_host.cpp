@@ -76,7 +76,7 @@ struct Client {
         require(QueryFullProcessImageNameW(process.get(), 0, buf.data(), &count) != FALSE);
         buf.resize(count);
         image = buf;
-        require(_wcsicmp(image.filename().c_str(), L"MaoLink.exe") == 0 &&
+        require(_wcsicmp(image.filename().c_str(), ml::images::desktop) == 0 &&
                 GetDriveTypeW(image.root_path().c_str()) == DRIVE_FIXED);
         sid = userSid(process.get());
     }
@@ -91,10 +91,14 @@ bool plainDirectory(const fs::path& folder) {
     require((attrs & FILE_ATTRIBUTE_DIRECTORY) && !(attrs & FILE_ATTRIBUTE_REPARSE_POINT));
     return true;
 }
-void removeFiles(const fs::path& folder) {
+void removeFiles(const fs::path& folder, ServiceImage image = ServiceImage::Current) {
     if (!plainDirectory(folder))
         return;
-    for (auto file : {hostFile, coreFile, concordFile, L"Country.mmdb", L"geosite.dat", L"cache.db"}) {
+    const bool legacy = image == ServiceImage::Legacy;
+    for (auto file : {legacy ? legacyHostFile : hostFile,
+                      legacy ? L"mihomo-windows-amd64-compatible-v1.19.35.exe" : coreFile,
+                      legacy ? L"concord-v0.1.1.3-x86_64-pc-windows-msvc.exe" : concordFile,
+                      L"Country.mmdb", L"geosite.dat", L"cache.db"}) {
         const auto path = folder / file;
         const auto attrs = GetFileAttributesW(path.c_str());
         if (attrs == INVALID_FILE_ATTRIBUTES) {
@@ -155,7 +159,8 @@ void stop(SC_HANDLE svc) {
         WaitForSingleObject(exited.get(), 2000);
 }
 int uninstall(Service& svc) {
-    require(owned(svc.get()) && status(svc.get()).dwCurrentState == SERVICE_STOPPED);
+    const auto image = installedImage(svc.get());
+    require(image != ServiceImage::Unknown && status(svc.get()).dwCurrentState == SERVICE_STOPPED);
     const auto folder = directory();
     const auto token = nonce();
     const auto retired = folder.parent_path() / (L"MaoLink Service.old-" + wstring(token.begin(), token.end()));
@@ -172,7 +177,7 @@ int uninstall(Service& svc) {
     if (present) {
         for (int i = 0;; ++i) {
             try {
-                removeFiles(retired);
+                removeFiles(retired, image);
                 break;
             } catch (...) {
                 if (i == 20)
@@ -199,7 +204,7 @@ void install(SC_HANDLE manager, DWORD pid) {
     const auto expected = fs::path(data) / L"MaoLink" / L"bundles" / gui.digest / hostFile;
     require(_wcsicmp(host.c_str(), expected.c_str()) == 0);
 #else
-    require(_wcsicmp(caller.image.c_str(), (package / L"MaoLink.exe").c_str()) == 0);
+    require(_wcsicmp(caller.image.c_str(), (package / ml::images::desktop).c_str()) == 0);
 #endif
     const auto command = servicePrefix() + caller.sid + L" " + wstring(gui.digest.begin(), gui.digest.end());
     Security directoryAcl(L"O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
@@ -246,7 +251,8 @@ int manage(const wstring& action, DWORD pid) {
     const auto permissions = SERVICE_QUERY_CONFIG | SERVICE_QUERY_STATUS |
                              (action == L"--start" ? SERVICE_START : SERVICE_STOP) | (erase ? DELETE : 0);
     auto svc = service(OpenServiceW(manager.get(), serviceName, permissions));
-    require(svc && owned(svc.get()));
+    const auto image = svc ? installedImage(svc.get()) : ServiceImage::Unknown;
+    require(image == ServiceImage::Current || (erase && image == ServiceImage::Legacy));
     if (action == L"--start")
         start(svc.get());
     else {
@@ -396,6 +402,7 @@ using Http = std::unique_ptr<void, CloseHttp>;
 struct Broker {
     Policy policy;
     std::unique_ptr<ml::networkGuard::Lease> protection;
+    bool createdBlock = false;
     Core core;
     string secret = nonce();
     Http http{WinHttpOpen(L"MaoLinkService", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0)};
@@ -416,6 +423,8 @@ struct Broker {
                     require(member != "DIRECT" && member != "COMPATIBLE" && member != "PASS" && member != "PASS-RULE");
             }
             require(hasGlobal);
+            // Only this exclusive session can change the guard until teardown.
+            createdBlock = !ml::networkGuard::active();
             protection = std::make_unique<ml::networkGuard::Lease>(directory() / (concord ? concordFile : coreFile));
         }
         config["secret"] = secret; // The caller never gets the privileged control token.
@@ -554,9 +563,21 @@ void runSession(HANDLE lease, Security& access) {
     require(GetOverlappedResult(lease, &read.ov, &bytes, FALSE) && bytes == sizeof length && length == 4);
     char command[4]{};
     transfer(lease, false, command, sizeof command, GetTickCount64() + 1000, stopped.get());
-    require(std::string_view(command, sizeof command) == "stop");
+    const std::string_view action(command, sizeof command);
+    require(action == "stop" || action == "undo");
     SetEvent(quit.get());
     broker.core.terminate();
+    // An explicit cancellation of a refused automatic proxy takeover can
+    // undo only this lease's own block. A broken pipe always leaves it intact.
+    if (action == "undo" && broker.createdBlock && broker.protection && !broker.policy.tun &&
+        WaitForSingleObject(broker.core.child(), 0) == WAIT_OBJECT_0) {
+        for (auto& thread : threads)
+            thread.join();
+        require(WaitForSingleObject(stopped.get(), 0) == WAIT_TIMEOUT &&
+                WaitForSingleObject(client.process.get(), 0) == WAIT_TIMEOUT);
+        broker.protection.reset();
+        ml::networkGuard::release();
+    }
     send(lease, "stopped", 1000);
     receive(lease, 1000, 8);
 }

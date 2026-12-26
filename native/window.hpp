@@ -55,6 +55,8 @@ class Window final : public QWidget {
     QString effectiveMode() const { return runtime.allowDirectFallback ? mode : QStringLiteral("global"); }
     void reconcileGuard();
     bool guardConfirmed = false;
+    bool guardWarningQueued = false;
+    void warnPendingGuard();
     void recordGuard(std::optional<bool> verified, bool requested = false);
     ml::CoreImage chosenCore() const;
     QString coreName() const;
@@ -67,6 +69,17 @@ class Window final : public QWidget {
     QPointer<QPlainTextEdit> logView;
     QPointer<QComboBox> logFilter;
     QHash<QString, QPointer<QLabel>> delayLabels;
+    Json healthCache = Json::object(), healthNodes = Json::object(), endpoints = Json::object();
+    QThreadPool healthWrites;
+    QElapsedTimer linkPoll, linkSettling, healthUpdated;
+    QString healthLink, healthPath;
+    bool healthLoaded = false, healthBlocked = false, reconfirm = false;
+    int smartLevel = 1;
+    void pollLink(bool force = false);
+    void refreshHealth(const QStringList& measured = {});
+    void persistHealth();
+    void showHealth(const QString& node);
+    int stability(const QString& node) const;
     QTimer sortRefresh;
     void updateDelayLabel(const QString& name);
     QString appearance = "auto";
@@ -113,6 +126,7 @@ class Window final : public QWidget {
     Json connectionSnapshot(const std::string& type, bool dynamic) const;
     void rememberConnection();
     bool retryLoginSync();
+    void cancelStartupRecovery();
     void finishQuietLogin();
     QTimer loginRetry;
     int loginAttempts = 0;
@@ -137,6 +151,8 @@ class Window final : public QWidget {
     qint64 lastCheck = 0;
     bool wantsRelaunch() const { return relaunch; }
     friend int main(int, char**);
+    friend struct WindowsRegressionChecks;
+    friend struct SubscriptionLibrary;
     bool discardEdits();
     void navigate(Page next);
     void aboutOptions(QVBoxLayout* body);
@@ -144,12 +160,16 @@ class Window final : public QWidget {
     void proxySettings(QVBoxLayout* body);
     void savePolicy(Json value, bool landing);
     void testLanding();
+    bool terminalProxyReady() const {
+        return runtime.allowDirectFallback || (connected() && guardConfirmed && engine.running());
+    }
     void launchTerminal(int shell);
     QMap<QString, QString> types;
     QMap<QString, int> delays;
     std::vector<ml::Group> groups;
     bool accountSource = false, autoOn = false, simple = false;
-    bool busy = false, ending = false, quitting = false, running = false, sampling = false, sort = false;
+    bool busy = false, ending = false, quitting = false, running = false, sampling = false;
+    int sort = 0;
     int port = 10090;
     qint64 connectedAt = 0, updated = 0;
     ml::Stats stats;
@@ -159,6 +179,7 @@ class Window final : public QWidget {
     QThreadPool workers, probes;
     int generation = 0, remaining = 0;
     bool optimizing = false, explicitChoice = false;
+    bool selectionExpired = false;
     QWidget *content = nullptr, *caption = nullptr;
     QSystemTrayIcon* tray = nullptr;
     QLabel* toast = nullptr;
@@ -186,6 +207,12 @@ class Window final : public QWidget {
     bool connected() const { return connectedAt > 0; }
     static bool canDrag(QWidget* target);
     bool sidebarCollapsed = false;
+    enum HomeModule {
+        HomeModes=1, HomeStats=2, HomeChart=4, HomeQuota=8, HomeTools=16, HomeFlows=32,
+        DefaultHome=HomeModes | HomeStats | HomeChart | HomeQuota | HomeTools
+    };
+    int homeModules = DefaultHome;
+    void customizeHome();
     int sidebarWidth() const { return sidebarCollapsed ? 70 : 178; }
     int nodeColumns(int width) const { return width - sidebarWidth() >= 742 ? 3 : 2; }
     void fitWorkArea();
@@ -217,13 +244,18 @@ class Window final : public QWidget {
     void applicationOptions(QVBoxLayout* body);
     void metrics();
     void tick();
-    bool save();
+    bool profileBlocked = false;
+    bool loadProfile();
+    bool save(const Json* newPolicy = nullptr);
     Json profileState() const;
     void restoreProfile(const Json& state);
     void indexNodes();
+    void refreshRoutingChoices();
     void accept(account::Result result, bool account, QString url = {}, QString loginBase = {},
                 QString loginEmail = {}, bool fromCache = false);
-    void sync();
+    void applyAccount(account::Result result, QString loginBase, QString loginEmail, bool fromCache);
+    void sync(bool startup = false);
+    bool usageRefreshPaused() const { return guardPending && !connected(); }
     void refreshUsage(bool manual);
     QWidget* accountPlan();
     qint64 nextUsage = 0;
@@ -249,7 +281,7 @@ class Window final : public QWidget {
     void chooseSubscriptionFile(const QString& name = {});
     void rememberSubscription();
     void restoreSubscriptions(const Json& state);
-    void applySubscription(QList<ml::Subscription> next, int index, account::Result result, bool same, bool warm);
+    bool applySubscription(QList<ml::Subscription> next, int index, account::Result result, bool same, bool warm);
     bool saveSubscriptions(QList<ml::Subscription> next, int current);
     void updateSubscription(int index, bool automatic = false);
     void fetchSubscription(ml::Subscription item, QString text, int index, bool activate, bool automatic);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "windows_images.hpp"
 #include <nlohmann/json.hpp>
 #include <string>
 #include <stdexcept>
@@ -9,7 +10,7 @@ namespace ml {
 enum class Backend { Mihomo, Concord };
 struct MihomoBackend {
     static constexpr auto version = "v1.19.35";
-    static constexpr auto executable = L"mihomo-windows-amd64-compatible-v1.19.35.exe";
+    static constexpr auto executable = images::mihomo;
     static constexpr auto digest = "c9fd94ddd922bbf0151d046f3b3db4f4be02da9f8bfc32cf288acde0cd507f27";
 
     static constexpr const wchar_t* arguments(bool validate) {
@@ -29,7 +30,7 @@ struct CoreController {
 
 struct ConcordBackend {
     static constexpr auto version = "v0.1.1+3";
-    static constexpr auto executable = L"concord-v0.1.1.3-x86_64-pc-windows-msvc.exe";
+    static constexpr auto executable = images::concord;
     static constexpr auto digest = "f1f4bdc92fa0b06cf4cd639998fe8493a400c2288c431529c981d642d58d674b";
     static constexpr const wchar_t* arguments(bool validate) {
         // Without -c in run mode the working profile is read once and never copied.

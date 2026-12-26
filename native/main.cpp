@@ -2,10 +2,13 @@
 #include "startup.hpp"
 #include "service_mode.hpp"
 #include "package.hpp"
+#include "windows_checks.hpp"
+#include "service_probe.hpp"
 #ifdef MAOLINK_STANDALONE
 #include "standalone.hpp"
 #endif
 #include <windows.h>
+#include "regression_checks.hpp"
 
 #ifdef MAOLINK_STANDALONE
 namespace {
@@ -29,7 +32,7 @@ int main(int argc, char** argv) {
     QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
     QApplication app(argc, argv);
     app.setApplicationName("MaoLink");
-    app.setApplicationVersion("2.6.0");
+    app.setApplicationVersion("2.7.0");
     app.setQuitOnLastWindowClosed(false);
     if (app.arguments().contains("--self-test")) {
         // Exercise the deployed Qt plugin, embedded resources, exporter and core.
@@ -89,6 +92,56 @@ int main(int argc, char** argv) {
                 target->click();
                 QApplication::processEvents();
             };
+            // Validate public-entry evidence, inconclusive responses and cancellation
+            // without issuing any requests or touching a user's preferences.
+            using ml::probe::verdict;
+            if (verdict(0, 200, "<html>ChatGPT", {}) != "入口可访问" ||
+                verdict(0, 200, "<html><title>Access denied | ChatGPT</title>", {}) != "拒绝访问" ||
+                verdict(5, 200, "<title>DISNEY+ unavailable</title>", {}) != "无法判断" ||
+                verdict(1, 200, "<html>captcha", {}) != "无法判断" ||
+                verdict(3, 200, "<html>YouTube cf-chl-", {}) != "需要人机验证" ||
+                verdict(0, 403, "unsupported_country_region_territory", {}) != "地区或政策限制" ||
+                verdict(0, 403, {}, {}) != "拒绝访问" || verdict(1, 429, {}, {}) != "请求频率受限" ||
+                verdict(3, 302, {}, "/login?from=watch") != "需要登录" ||
+                verdict(3, 302, {}, "/?x=/login") != "重定向，待确认" ||
+                verdict(4, 200, QByteArray(32768, 'x') + "<html>netflix", {}) != "无法判断" ||
+                verdict(6, 200, {}, {}) != "响应异常" || verdict(7, 204, {}, {}) != "连通")
+                return 171;
+            auto settle = [&](const char* id, QString expected) {
+                QElapsedTimer timer;
+                timer.start();
+                while (timer.elapsed() < 2500) {
+                    QApplication::processEvents();
+                    auto* current = test.content->findChild<QLabel*>(id);
+                    if (current && current->text().contains(expected))
+                        return true;
+                    QThread::msleep(2);
+                }
+                return false;
+            };
+            press("oneClickCheck");
+            if (!settle("checkResult", "参考站点连通"))
+                return 172;
+            press("probeServices");
+            if (!settle("checkResult", "5 / 6") || !settle("serviceResult1", "拒绝访问"))
+                return 173;
+            press("serviceProbe1");
+            if (!settle("checkResult", "0 / 1"))
+                return 174;
+            const auto previousGroup = test.groupName;
+            test.groupName = "changed-during-probes";
+            if (!settle("checkResult", "线路已变化") || !settle("serviceResult1", "—"))
+                return 177;
+            test.groupName = previousGroup;
+            press("oneClickCheck");
+            if (!settle("checkResult", "参考站点连通"))
+                return 178;
+            const auto originalLink = test.healthLink;
+            test.healthLink = "changed-network";
+            test.linkPoll.start();
+            if (!settle("checkResult", "线路已变化") || !settle("serviceResult6", "—"))
+                return 179;
+            test.healthLink = originalLink;
             for (auto id : {"nav-settings", "nav-logs", "settingsSections", "theme", "languageChoice", "startup",
                             "connectOnLogin", "resumeOnCrash", "closeBehavior", "autoLight", "quit",
                             "settings-connections", "port", "ruleEditor", "landingEditor", "runtimeDNS",
@@ -220,6 +273,14 @@ int main(int argc, char** argv) {
             QTemporaryDir home;
             if (!home.isValid())
                 return 39;
+            if (!ml::checks::executableNames())
+                return 44;
+            if (!ml::checks::updateStore(home.filePath("更新"), config.files.yaml))
+                return 45;
+            if (!ml::checks::udpConflict(home.path().toStdWString(), config.files.yaml))
+                return 46;
+            if (const auto error = WindowsRegressionChecks::run(home, config))
+                return error;
             ml::Engine alternate;
             alternate.setTestCoreHome(home.path().toStdWString());
             alternate.setCore(ml::CoreImage::concord());
@@ -274,8 +335,15 @@ int main(int argc, char** argv) {
                 if (!clickPower("connectUser") || !first.connected() || !first.runtime.allowDirectFallback ||
                     !first.engine.running() || ml::serviceMode::enabled())
                     return 42;
+                const auto report = first.diagnostics();
+                if (first.engine.udpEndpoints().ipv4 < 1 || !report.contains(" / mihomo.exe") ||
+                    !report.contains("Core UDP endpoints") || report.contains("127.0.0.1") ||
+                    report.contains("demo-only"))
+                    return 47;
                 if (!clickPower() || first.connected() || !clickPower() || !first.connected() || !clickPower())
                     return 43;
+                if (!first.diagnostics().contains("IPv4 n/a / IPv6 n/a"))
+                    return 48;
             }
             // Exercise metadata refresh without requesting a profile or contacting the provider.
             int calls = 0;
@@ -311,6 +379,21 @@ int main(int argc, char** argv) {
             test.data = config;
             test.accountSource = false;
             test.indexNodes();
+            test.render(Window::Home);
+            press("editHome");
+            auto* editor = test.findChild<QCheckBox*>("homeOption2");
+            if (!editor || !editor->isChecked())
+                return 175;
+            editor->setChecked(false);
+            auto* chartOption = editor->window()->findChild<QCheckBox*>("homeOption4");
+            if (!chartOption || chartOption->isChecked() || chartOption->isEnabled())
+                return 180;
+            editor->window()->findChild<QPushButton*>("homeSave")->click();
+            QApplication::processEvents();
+            if ((test.homeModules & (Window::HomeStats | Window::HomeChart)) || !widget("homeStatistics") ||
+                !widget("homeStatistics")->isHidden())
+                return 176;
+            test.homeModules = Window::DefaultHome;
             for (bool enabled : {false, true}) {
                 test.terminalEnabled = enabled;
                 test.render(Window::Home);
@@ -329,6 +412,11 @@ int main(int argc, char** argv) {
             test.metrics();
             if (test.overviewDelay->text() == "42 ms")
                 return 23;
+            test.remaining = 1;
+            test.probeOverview();
+            if (test.overviewProbing)
+                return 49;
+            test.remaining = 0;
             test.connectedAt = 0;
             test.data = account::importText("anytls://demo-only@127.0.0.1:8443/#HK01\n"
                                             "anytls://demo-only@127.0.0.1:8444/#JP01");

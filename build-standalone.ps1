@@ -3,7 +3,8 @@
 param(
     [string]$Generator = 'Visual Studio 18 2026',
     [string]$QtPrefix,
-    [switch]$Pack
+    [switch]$Pack,
+    [ValidatePattern('^(?:[A-Za-z0-9][A-Za-z0-9_-]{0,39})?$')][string]$PackageLabel = ''
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -25,6 +26,7 @@ $version = ($cache -match '^CMAKE_PROJECT_VERSION:STATIC=')[0].Split('=')[1]
 $linker = ($cache -match '^CMAKE_LINKER:FILEPATH=')[0].Split('=')[1]
 $dumpbin = Join-Path (Split-Path -Parent $linker) 'dumpbin.exe'
 $destination = Join-Path $PSScriptRoot "dist\$version-standalone"
+if ($PackageLabel) { $destination += "-$PackageLabel" }
 $exe = Join-Path $build 'standalone\Release\MaoLink.exe'
 if ([Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileVersion -ne "$version.0") {
     throw "Unexpected version in $exe"

@@ -1,4 +1,6 @@
+#include "loopback_port.hpp"
 #include "net_tools.hpp"
+#include "service_probe.hpp"
 #include "platform.hpp"
 #include "preferences.hpp"
 #include "widgets.hpp"
@@ -120,13 +122,15 @@ const QList<Site>& presets() {
 
 struct Probe {
     int index;
-    QString host, path; // An empty path means a site HEAD request, otherwise a fixed IP provider.
+    QString host, path; // Only predefined IP providers and service checks have a GET path.
     int proxyPort;
+    int target = -1;
 };
 struct Result {
     int status = 0, elapsed = 0;
     QString error;
     netdetail::Location location;
+    QString verdict;
 };
 struct Attempt {
     std::atomic_bool stopped{false};
@@ -188,9 +192,9 @@ Result fetch(const Probe& task, int timeout, const Stop& stopped) {
         WinHttpConnect(session.handle, task.host.toStdWString().c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0));
     if (!connection.handle)
         return failed();
-    const bool ip = !task.path.isEmpty();
-    Http req(WinHttpOpenRequest(connection.handle, ip ? L"GET" : L"HEAD",
-                                ip ? task.path.toStdWString().c_str() : L"/", nullptr, WINHTTP_NO_REFERER,
+    const bool get = !task.path.isEmpty();
+    Http req(WinHttpOpenRequest(connection.handle, get ? L"GET" : L"HEAD",
+                                get ? task.path.toStdWString().c_str() : L"/", nullptr, WINHTTP_NO_REFERER,
                                 WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE | WINHTTP_FLAG_REFRESH));
     DWORD disable = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
     const auto receiveBudget = [&] {
@@ -211,7 +215,28 @@ Result fetch(const Probe& task, int timeout, const Stop& stopped) {
         return failed();
     Result result;
     result.status = int(code);
-    if (ip) {
+    if (task.target >= 0) {
+        QByteArray sample, redirect;
+        if (code >= 300 && code < 400) {
+            wchar_t dest[2048]{};
+            DWORD length = sizeof(dest);
+            if (WinHttpQueryHeaders(req.handle, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX,
+                                    dest, &length, WINHTTP_NO_HEADER_INDEX))
+                redirect = QString::fromWCharArray(dest).toUtf8();
+        } else if (task.target < ml::probe::serviceCount && (code == 200 || code == 403)) {
+            while (sample.size() < ml::probe::limit) {
+                char chunk[4096];
+                DWORD count = 0;
+                auto leftToRead = std::min<DWORD>(sizeof(chunk), DWORD(ml::probe::limit - sample.size()));
+                if (!receiveBudget() || !WinHttpReadData(req.handle, chunk, leftToRead, &count))
+                    return failed();
+                if (!count)
+                    break;
+                sample.append(chunk, count);
+            }
+        }
+        result.verdict = ml::probe::verdict(task.target, int(code), sample, redirect);
+    } else if (get) {
         if (code != 200)
             return failure(code == 429 ? "请求过多" : QString("HTTP %1").arg(code));
         QByteArray body;
@@ -252,6 +277,12 @@ Result fixture(const Probe& task) {
     Result r;
     r.status = task.host == "restricted.invalid" ? 403 : 200;
     r.elapsed = task.proxyPort ? 62 : 24;
+    if (task.target >= 0) {
+        r.status = task.target >= ml::probe::serviceCount ? 204 : task.target == 1 ? 403 : 200;
+        r.verdict = ml::probe::verdict(task.target, r.status, QByteArray("<html>") +
+                                      ml::probe::targets.at(task.target).marker, {});
+        return r;
+    }
     if (!task.path.isEmpty())
         r.location = netdetail::parseLocation(
             task.proxyPort
@@ -303,7 +334,7 @@ class Batch final : public QObject {
                 complete(watcher->result());
                 pump();
             });
-            auto pool = probePool(!job.path.isEmpty());
+            auto pool = probePool(!job.path.isEmpty() && job.target < 0);
             watcher->setFuture(QtConcurrent::run(pool, [job, stop, ms = timeout, mock = offline] {
                 if (stop->stopped.load())
                     return failure("已取消");
@@ -326,7 +357,7 @@ class Batch final : public QObject {
     void start(QList<Probe> list, int count, int ms) {
         if (list.isEmpty() || busy())
             return;
-        const bool ip = !list.first().path.isEmpty();
+        const bool ip = !list.first().path.isEmpty() && list.first().target < 0;
         queue = std::move(list);
         limit = std::clamp(count, 1, ip ? 2 : 5);
         probePool(ip)->setMaxThreadCount(limit);
@@ -364,7 +395,15 @@ QVBoxLayout* section(QBoxLayout* outer) {
 class Tools final : public QWidget {
     const int port;
     const bool running, offline;
-    Batch ipJobs, tests;
+    Batch ipJobs, tests, checks;
+    const std::function<CheckState()> snapshot;
+    QPushButton *diagnose, *inspect;
+    QLabel *report, *checkSummary;
+    QList<QLabel*> results;
+    int passed = 0, attempted = 0;
+    CheckState checkedRoute{};
+    QTimer routeWatch;
+    bool localCheck = false;
     QTimer repeat;
     QComboBox *provider, *ipPath, *interval, *category, *path, *parallel, *timeout;
     QPushButton *refresh, *one, *all, *add, *remove;
@@ -375,6 +414,159 @@ class Tools final : public QWidget {
     QList<Site> sites = presets();
     int total = 0, completed = 0, replies = 0;
     enum Column { Name, Host, Route, State, Duration, Count };
+
+    void stopChecks() {
+        for (int i : checks.cancel())
+            results[i]->setText("已取消");
+        checkSummary->setText("已停止检测");
+        controls(false);
+    }
+    void controls(bool locked) {
+        diagnose->setText(locked && localCheck ? "停止诊断" : "一键诊断");
+        inspect->setText(locked && !localCheck ? "停止检测" : "检测全部服务");
+        diagnose->setEnabled(!locked || localCheck);
+        inspect->setEnabled(!locked || !localCheck);
+    }
+    QString localReport(const CheckState& s) const {
+        QStringList lines;
+        lines << (s.configured ? "当前配置已载入" : "请先导入有效订阅");
+        lines << (s.connected ? (s.alive ? "内核运行中" : "内核无响应，请重连")
+                              : s.alive ? "内核仅预热，尚未连接" : "尚未连接");
+        lines << (s.protectedNow ? "网络保护已确认" : s.guardPending ? "网络保护状态待核实"
+                     : s.strict ? "严格保护未就绪" : "允许直连回退");
+        if (!offline && !s.alive && !s.connected) {
+            try {
+                ml::LoopbackPort tcp(SOCK_STREAM, port);
+                ml::LoopbackPort udp(SOCK_DGRAM, s.concord ? 0 : port);
+                lines << (!tcp.port() ? "TCP 端口被占用或不可用，请更换端口"
+                           : !s.concord && !udp.port() ? "UDP 端口被占用或不可用，请更换端口"
+                           : s.concord ? "本地 TCP 端口可用" : "本地 TCP / UDP 端口可用");
+            } catch (...) {
+                lines << "无法核对本地端口";
+            }
+        }
+        if (!offline && s.connected && s.systemProxy) {
+            try {
+                lines << (local::systemProxyMatches(port) ? "Windows 系统代理指向本机端口"
+                                                          : "Windows 代理已发生变化，请核对系统设置");
+            } catch (...) {
+                lines << "无法读取系统代理设置";
+            }
+        }
+        return lines.join("   ·   ");
+    }
+    void invalidateChecks() {
+        routeWatch.stop();
+        stopChecks();
+        for (auto* result : results)
+            result->setText("—");
+        report->setText("连接或路由已变化，请重新诊断。");
+        checkSummary->setText("线路已变化，请重新检测。");
+    }
+    void beginChecks(bool diagnostic, int chosen = -1) {
+        if (checks.busy()) {
+            if (chosen < 0)
+                stopChecks();
+            return;
+        }
+        const auto state = snapshot();
+        if (routeWatch.isActive() && !checkedRoute.sameRoute(state))
+            invalidateChecks();
+        checkedRoute = state;
+        routeWatch.start(500);
+        if (diagnostic) {
+            report->setText(localReport(state));
+            for (int i = ml::probe::serviceCount; i < results.size(); ++i)
+                results[i]->setText("—");
+        }
+        if (!offline && (!running || !state.connected || !state.alive ||
+                         (state.strict && !state.protectedNow))) {
+            checkSummary->setText("未发送外部请求。请先建立连接，并确认所需的网络保护。");
+            return;
+        }
+        localCheck = diagnostic;
+        passed = attempted = 0;
+        QList<Probe> jobs;
+        for (int i = 0; i < results.size(); ++i) {
+            if ((i >= ml::probe::serviceCount) != diagnostic || (chosen >= 0 && i != chosen))
+                continue;
+            const auto& target = ml::probe::targets.at(i);
+            jobs.append(Probe{i, target.host, target.path, port, i});
+            results[i]->setText("等待检测…");
+        }
+        controls(true);
+        checkSummary->setText(state.mode == "direct" ? "当前为直连模式，经内核检测中…" : "按当前分流策略检测中…");
+        checks.start(jobs, 3, 8500);
+    }
+    void checkSection(QBoxLayout* outer) {
+        auto box = section(outer);
+        auto head = row();
+        head->addWidget(label("连接检查", "h3"), 1);
+        diagnose = button("一键诊断", [this] { beginChecks(true); }, "primary", "Activity", "oneClickCheck");
+        head->addWidget(diagnose);
+        box->addLayout(head);
+        report = label("检查订阅、内核、保护和端口状态。连接后经内核请求 Google 和 Cloudflare 的测试地址。", "muted", true);
+        report->setObjectName("checkReport");
+        box->addWidget(report);
+        auto references = row(nullptr, 12);
+        box->addLayout(references);
+        box->addWidget(rule());
+        auto services = row();
+        services->addWidget(label("AI 与流媒体", "h3"), 1);
+        inspect = button("检测全部服务", [this] { beginChecks(false); }, "subtle", "Globe2", "probeServices");
+        services->addWidget(inspect);
+        box->addLayout(services);
+        box->addWidget(label("仅按当前路由请求公开入口，站点可见出口 IP。不跟随跳转，不保存响应正文。结果不代表登录、播放或会员权限。", "muted", true));
+        auto grid = new QGridLayout;
+        grid->setHorizontalSpacing(12);
+        grid->setVerticalSpacing(5);
+        box->addLayout(grid);
+        for (int i = 0; i < int(ml::probe::targets.size()); ++i) {
+            const auto& target = ml::probe::targets.at(i);
+            auto* value = label("—", "muted", true);
+            value->setObjectName("serviceResult" + QString::number(i));
+            value->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+            results << value;
+            if (i >= ml::probe::serviceCount) {
+                references->addWidget(label(target.name, "strong"));
+                references->addWidget(value, 1);
+                continue;
+            }
+            const int col = (i % 2) * 2;
+            auto* service = button(target.name, [this, i] { beginChecks(false, i); },
+                                   "text", "", "serviceProbe" + QString::number(i));
+            service->setToolTip("单独检测 " + QString(target.host));
+            grid->addWidget(service, i / 2, col);
+            grid->addWidget(value, i / 2, col + 1);
+            grid->setColumnStretch(col + 1, 1);
+        }
+        checkSummary = label("可点击单个服务名称重新检测。", "strong", true);
+        checkSummary->setObjectName("checkResult");
+        box->addWidget(checkSummary);
+        connect(&routeWatch, &QTimer::timeout, this, [this] {
+            if (!checkedRoute.sameRoute(snapshot()))
+                invalidateChecks();
+        });
+        checks.started = [this](const Probe& p) { results[p.index]->setText("检测中…"); };
+        checks.finished = [this](const Probe& p, const Result& r) {
+            const auto s = snapshot();
+            if (!s.sameRoute(checkedRoute) || (!offline && (!s.connected || !s.alive || (s.strict && !s.protectedNow)))) {
+                invalidateChecks();
+                return;
+            }
+            ++attempted;
+            if (localCheck ? r.status == 204 : r.verdict == "入口可访问")
+                ++passed;
+            results[p.index]->setText(r.error.isEmpty()
+                ? QString("%1 · %2 · %3 ms").arg(r.verdict).arg(r.status).arg(r.elapsed) : r.error);
+            if (!checks.busy()) {
+                controls(false);
+                checkSummary->setText(localCheck ? ml::probe::advice(passed, attempted)
+                    : QString("检测完成   ·   确认入口可访问 %1 / %2   ·   %3")
+                          .arg(passed).arg(attempted).arg(QTime::currentTime().toString("HH:mm:ss")));
+            }
+        };
+    }
 
     void resetIp() {
         for (int i : {0, 1}) {
@@ -749,6 +941,8 @@ class Tools final : public QWidget {
             summary->setText(warning);
     }
     void hideEvent(QHideEvent* event) override {
+        if (checks.busy())
+            stopChecks();
         stopIp();
         if (tests.busy())
             cancelTests();
@@ -756,9 +950,9 @@ class Tools final : public QWidget {
     }
 
   public:
-    Tools(int listener, bool active, bool mock)
+    Tools(int listener, bool active, bool mock, std::function<CheckState()> state)
         : port(listener), running(active && listener >= 1024 && listener <= 65535), offline(mock), ipJobs(mock),
-          tests(mock) {
+          tests(mock), checks(mock), snapshot(std::move(state)) {
         setObjectName("networkTools");
         auto main = column(this, 10);
         main->addWidget(
@@ -766,13 +960,15 @@ class Tools final : public QWidget {
                   : running ? "直连跳过系统代理，仍可能经过 TUN。经内核使用当前路由规则，出口可能与直连相同。"
                             : "内核未启动，目前只可直连。请先连接或启动内核，再对比出口。",
                   "tip", true));
+        checkSection(main);
+        main->addWidget(label("网站测试与 IP", "strong"));
         ipSection(main);
         siteSection(main);
     }
 };
 } // namespace
 
-QWidget* networkTools(int port, bool running, bool offline) {
-    return new Tools(port, running, offline);
+QWidget* networkTools(int port, bool running, bool offline, std::function<CheckState()> snapshot) {
+    return new Tools(port, running, offline, std::move(snapshot));
 }
 } // namespace ui

@@ -3,7 +3,8 @@
 param(
     [ValidateSet('all','universal','arm64-v8a','armeabi-v7a','x86_64')][string]$Target='all',
     [switch]$Fetch,
-    [int]$Jobs=6
+    [int]$Jobs=6,
+    [ValidatePattern('^(?:[A-Za-z0-9][A-Za-z0-9_-]{0,39})?$')][string]$PackageLabel=''
 )
 $ErrorActionPreference='Stop'
 if ($Jobs -lt 1) {throw 'Jobs must be positive'}
@@ -34,10 +35,11 @@ if ($LASTEXITCODE) {throw 'Cannot allocate a temporary ASCII build path'}
 try {
     Push-Location "$drive\$sourceName"
     try {
-        & "$PSScriptRoot\scripts\android-build.ps1" -Version $version -Target $Target -Abis $abis -QtFor $qtFor -Jobs $Jobs -Fetch:$Fetch
+        & "$PSScriptRoot\scripts\android-build.ps1" -Version $version -Target $Target -Abis $abis -QtFor $qtFor -Jobs $Jobs -Fetch:$Fetch -PackageLabel $PackageLabel
     } finally { Pop-Location }
 } finally {
     foreach ($name in $environment.Keys) {[Environment]::SetEnvironmentVariable($name,$environment[$name],'Process')}
     subst.exe $drive /d
 }
-Write-Host "MaoLink APK output: $PSScriptRoot\dist\$version-android"
+$suffix=if ($PackageLabel) { "-$PackageLabel" } else { "" }
+Write-Host "MaoLink APK output: $PSScriptRoot\dist\$version-android$suffix"

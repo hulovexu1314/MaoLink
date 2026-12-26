@@ -212,9 +212,9 @@ void populateNodes(QMenu* parent, const QStringList& list, int first, int last, 
 } // namespace
 void Window::finishQuietLogin() {
     quietLogin = false;
+    guardWarningQueued = false;
     if (loginRetry.isActive()) {
-        loginRetry.stop();
-        interrupted.clear();
+        cancelStartupRecovery();
         log("已取消开机自动重试，请手动连接");
     }
 }
@@ -264,8 +264,9 @@ void Window::refreshTray() {
                                                currentMode == "rule"     ? "规则"
                                                : currentMode == "global" ? "全局"
                                                                          : "直连")
-                        : running ? QString("本地内核就绪")
-                                  : QString("未连接");
+                         : guardPending ? (guardConfirmed ? QString("网络保护仍在生效") : QString("保护状态待核对"))
+                         : running      ? QString("本地内核就绪")
+                                        : QString("未连接");
     auto text = "MaoLink" + QString(lightweight ? "  ·  轻量模式" : "") + "\n" + status;
     if (running)
         text += "\n" + selected().left(45) + "\n↓ " + speed(stats.down) + "   ↑ " + speed(stats.up);
@@ -500,6 +501,10 @@ void Window::setupTray(QMenu* menu) {
     });
     shellToggle->setCheckable(true);
     auto copy = add(shell, "复制命令", "trayCopy", [this] {
+        if (terminalEnabled && !terminalProxyReady()) {
+            notify(ui::caption("请先建立受保护的连接，再使用终端代理"));
+            return;
+        }
         QApplication::clipboard()->setText(ui::terminal::command(port, terminalShell, terminalEnabled));
         notify(terminalEnabled ? "已复制代理命令" : "已复制清除命令");
     });
@@ -521,6 +526,11 @@ void Window::setupTray(QMenu* menu) {
                        [] { QDesktopServices::openUrl(QUrl::fromLocalFile(local::dataDir())); });
     auto restart = add(tools, "重启内核", "trayRestartCore", [this] { restartCore(); });
     auto reopen = add(tools, "重启客户端", "trayRestartApp", [this] {
+        const auto image = QFileInfo(QCoreApplication::applicationFilePath()).fileName();
+        if (!ml::images::shortName(image.toLower().toStdWString())) {
+            notify("为兼容旧版驱动，请退出后将程序文件名恢复为 MaoLink.exe 再启动。");
+            return;
+        }
         if (!busy && confirm(this, "重启客户端", "退出后重新打开 MaoLink，当前代理连接将断开。继续吗？")) {
             relaunch = true;
             leave();

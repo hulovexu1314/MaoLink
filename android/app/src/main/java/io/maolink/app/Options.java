@@ -15,7 +15,7 @@ import static io.maolink.app.Util.*;
 import static io.maolink.app.Palette.*;
 
 final class Options extends Ui {
-    private static final String[] GROUPS={"网络与保护","本地代理","自定义规则","外观与语言","流量与测试","应用与数据"};
+    private static final String[] GROUPS={"网络与保护","本地代理","分流","外观与语言","流量与测试","应用与数据"};
     private static final String[] SHORT={"网络","代理","分流","常规","工具","应用"};
     private static final String[] LANGUAGES={"中文","English","繁體中文","한국어","日本語","Tiếng Việt","فارسی"};
     private static final String[] THEMES={"day","night","system","auto"};
@@ -47,6 +47,9 @@ final class Options extends Ui {
         heading(body,"落地代理");
         policies(true);
         heads[2]=heading(body,GROUPS[2]);
+        link(card(),"Smartphone","按应用代理",AppRouting.summary(state)+" · VPN 模式",()->off(()->new AppRouting(this).open()));
+        ServiceRouting.render(this,policy);
+        heading(body,"自定义规则");
         policies(false);
         heads[3]=heading(body,GROUPS[3]);
         appearance();
@@ -91,6 +94,8 @@ final class Options extends Ui {
     }
     private void tools() {
         LinearLayout c=card();
+        link(c,"Activity",Checkup.TITLE,"检查连接与保护状态，检测 AI 和流媒体入口",()->a.open(Checkup.TITLE));
+        rule(c,47);
         link(c,"ChartNoAxesCombined","查看流量统计","今日、近 7 天和近 30 天",()->a.open("本机流量统计"));
         rule(c,47);
         Diagnostics.trafficSettings(this,c);
@@ -175,6 +180,8 @@ final class Options extends Ui {
     private void launch() {
         LinearLayout c=card();
         toggle(c,"Power","打开时自动连接","仅在已有可用订阅时连接",state.optBoolean("autoConnect"),v->app.save("autoConnect",v));
+        rule(c,47);
+        link(c,"Zap","快捷设置磁贴","在系统下拉面板连接或断开 MaoLink",()->MaoTile.offer(this));
         rule(c,47);
         toggle(c,"RefreshCcw","异常退出后重连","内核意外停止时自动重试",state.optBoolean("recover",true),v->app.save("recover",v));
         rule(c,47);
@@ -264,15 +271,18 @@ final class Options extends Ui {
     }
     private void changeFallback(boolean allow) {
         if (!allow) {
-            if (app.profile!=null && ConnectionPolicy.directTarget(app.profile.selected(Profile.active(state)))) {
-                info("严格保护","当前订阅选择了直连策略，请先选择一个代理节点或代理组。");
+            if (app.profile!=null && !app.profile.strictSelectionAvailable(Profile.active(state))) {
+                info("严格保护","此组没有可用代理，请选择其他代理组。");
                 return;
             }
             if (Build.VERSION.SDK_INT<29) {
                 info("严格保护","当前系统无法核验 VPN 锁定。严格保护需要 Android 10 或更高版本。");
                 return;
             }
-            app.edit(true,null,"allowDirectFallback",false);
+            if (!"all".equals(state.optString("applicationMode","all"))) {
+                confirm("恢复全部应用","严格保护会接管全部应用，保留已选列表。之后如需按应用代理，请手动重新选择模式。",
+                        "确认",()->app.edit(true,null,"allowDirectFallback",false,"applicationMode","all"));
+            } else app.edit(true,null,"allowDirectFallback",false);
             return;
         }
         String transport=state.optBoolean("vpn",true)?"VPN 模式":"仅本地端口";

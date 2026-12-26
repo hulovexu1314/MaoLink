@@ -169,8 +169,16 @@ void Window::advanced(QVBoxLayout* body) {
         next.allowDirectFallback = on;
         if (!storeRuntime(next))
             return;
-        render(Settings);
-        notify(on ? "已允许直连回退，恢复常规路由" : "已关闭直连回退，连接需要服务模式和全局代理");
+        auto applied = [this, on] {
+            refreshRoutingChoices();
+            render(Settings);
+            notify(on ? "已允许直连回退，恢复常规路由" : "已关闭直连回退，连接需要服务模式和全局代理");
+        };
+        // A warm listener may be using the opposite routing policy.
+        if (running)
+            disconnectCore(applied, StopReason::Restart);
+        else
+            applied();
     });
     if (!runtime.allowDirectFallback) {
         const bool service = !network && ml::serviceMode::enabled();

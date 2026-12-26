@@ -36,7 +36,13 @@ bool Window::retryLoginSync() {
     return true;
 }
 
+void Window::cancelStartupRecovery() {
+    loginRetry.stop();
+    interrupted.clear();
+}
+
 void Window::clearSession() {
+    cancelStartupRecovery();
     stopping = true;
     if (resumeOnCrash && connected() && !save())
         notify("未能清除重连标记，请在下次启动时核对连接状态");
@@ -54,10 +60,10 @@ void Window::beginStartup(bool restoredProxy) {
             interrupted["mode"] = mode.toStdString();
             loginRetry.setSingleShot(true);
             connect(&loginRetry, &QTimer::timeout, this, [this] {
-                if (quietLogin && !busy && !ending && !connected() && !interrupted.empty())
-                    sync();
+                if (quietLogin && !busy && !ending && !connected() && !guardPending && !interrupted.empty())
+                    sync(true);
                 else
-                    interrupted.clear();
+                    cancelStartupRecovery();
             });
         }
     } else if (!interrupted.empty()) {
@@ -73,16 +79,37 @@ void Window::beginStartup(bool restoredProxy) {
             }
         }
     }
-    if (accountFeatures().sync) {
-        sync();
+    const bool accountSync = accountFeatures().sync;
+    if (guardPending) {
+        // A direct sync cannot bootstrap a protected session. This attempt
+        // belongs to startup alone, even if the service becomes available later.
+        if (!accountSync || (guardConfirmed && !runtime.allowDirectFallback && ready() && !interrupted.empty())) {
+            if (accountSync)
+                log(ui::caption("网络保护仍在生效，先用本地配置恢复连接，断开后可同步账号"));
+            recoverConnection();
+        }
+        cancelStartupRecovery();
+        if (busy)
+            return;
+        if (accountSync && information.isEmpty()) {
+            information = ui::caption("网络保护尚未解除，已暂停账号同步。请先检查服务并重新连接。");
+            log(information, Level::Warning);
+            render(page);
+            notify(information);
+        }
+        warnPendingGuard();
         return;
     }
-    recoverConnection();
+    if (accountSync)
+        sync(true);
+    else
+        recoverConnection();
 }
 
 bool Window::recoverConnection() {
     if (interrupted.empty())
         return false;
+    loginRetry.stop();
     Json saved = std::exchange(interrupted, Json::object());
     if (!(loginLaunch ? connectOnLogin : resumeOnCrash) || busy || ending || quitting || connected())
         return false;

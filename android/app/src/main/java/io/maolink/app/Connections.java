@@ -75,7 +75,57 @@ final class Connections extends Ui {
         android.app.AlertDialog.Builder details=builder().setTitle(Traffic.host(item))
                 .setMessage(info).setNegativeButton(t("返回"),null);
         if (!id.isEmpty()) details.setPositiveButton(t("关闭连接"),(d,k)->app.disconnect(id));
+        details.setNeutralButton(t("创建规则"),(d,k)->createRule(meta));
         show(details,true);
+    }
+    private void createRule(JSONObject meta) {
+        String host=Util.text(meta,"host","sniffHost"), ip=Util.text(meta,"destinationIP");
+        if (ip.isEmpty() && (host.indexOf(':')>=0 || host.matches("[0-9.]+"))) ip=host;
+        List<String> matches=new ArrayList<>(), types=new ArrayList<>(), values=new ArrayList<>();
+        if (host.length()<=253 && host.matches("[\\p{L}\\p{M}\\p{N}._-]+") && !host.matches("[0-9.]+")) {
+            types.add("DOMAIN"); values.add(host); matches.add("完整域名 · "+host);
+            types.add("DOMAIN-SUFFIX"); values.add(host); matches.add("域名及子域名 · "+host);
+        }
+        if (ip.length()<=45 && (ip.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}") ||
+                ip.indexOf(':')>=0 && ip.matches("[0-9A-Fa-f:.]+"))) {
+            types.add("IP-CIDR"); values.add(ip); matches.add("单个 IP · "+ip);
+        }
+        if (matches.isEmpty()) { app.toast("此连接没有可用的域名或 IP"); return; }
+        String[] titles={"代理","直连","拒绝","落地代理"};
+        String[] targets={"PROXY","DIRECT","REJECT","LANDING"};
+        menu("匹配范围",matches.toArray(new String[0]),-1,k->menu("分流目标",titles,-1,target->{
+            JSONObject entry=obj("type",types.get(k),"value",values.get(k),"target",targets[target],"enabled",true);
+            JSONObject previous=object(app.state,"policy");
+            String detail=matches.get(k)+" → "+titles[target]+"\n将添加到自定义规则首位，当前连接不变。重连后在规则模式下生效。";
+            if (!previous.optBoolean("rulesEnabled") && array(previous,"rules").length()>0)
+                detail+="\n将同时打开自定义规则开关，已有的启用项也将生效。";
+            confirm("确认创建规则",detail,"保存",()->saveRule(previous,entry));
+        }));
+    }
+    private void saveRule(JSONObject previous,JSONObject entry) {
+        app.task(()->{
+            if (app.status!=App.ON || app.statusRevision!=revision)
+                throw new IllegalArgumentException("连接状态已变更，请重新选择连接");
+            if (app.profile!=profile || profile==null || !object(app.state,"policy").toString().equals(previous.toString()))
+                throw new IllegalArgumentException("订阅或规则已变更，请重试");
+            JSONObject current=Native.policy(previous);
+            JSONObject normalized=Native.policy(obj("rules",new JSONArray().put(entry)));
+            JSONObject rule=array(normalized,"rules").getJSONObject(0);
+            JSONArray old=array(current,"rules"), updated=new JSONArray().put(rule);
+            for (int i=0;i<old.length();i++) {
+                JSONObject other=old.getJSONObject(i);
+                if (other.optString("type").equals(rule.optString("type")) &&
+                        other.optString("value").equals(rule.optString("value")))
+                    throw new IllegalArgumentException("该匹配条件已有规则，请在设置管理中编辑");
+                updated.put(other);
+            }
+            JSONObject policy=Native.policy(set(current,"rulesEnabled",true,"rules",updated));
+            JSONObject next=set(copy(app.state),"policy",policy);
+            // Validate in an isolated process. The live VPN and its routes stay intact.
+            new Core(app,profile,next,Profile.active(next),false,true).validate();
+            app.commit(next);
+            app.log(1,"已从实时连接添加规则");
+        },()->app.toast("规则已保存，重连后在规则模式下生效"));
     }
     private final class Cell {
         final LinearLayout outer=column(), inside=column(), info=row();

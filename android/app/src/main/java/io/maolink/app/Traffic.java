@@ -9,7 +9,7 @@ import static io.maolink.app.Util.*;
 /** Single writer on App.worker. Views take snapshots and never mutate the totals. */
 final class Traffic {
     private final long[] down = new long[40], up = new long[40];
-    private final Map<String,long[]> previous = new HashMap<>();
+    private static final int RANK_SAMPLE = 4096;
     private JSONObject history = obj();
     private long start, last, totalDown, totalUp, saveAt;
     private boolean dirty;
@@ -20,12 +20,10 @@ final class Traffic {
         Arrays.fill(down,0); Arrays.fill(up,0);
         totalDown = totalUp = 0;
         last = start = SystemClock.elapsedRealtime();
-        previous.clear();
         connections = new JSONArray();
         current = "";
     }
     synchronized void end() {
-        previous.clear();
         connections = new JSONArray();
         current = "";
         start = 0;
@@ -54,24 +52,35 @@ final class Traffic {
         up[39] = bytesUp*1000/delta;
         last = now;
         totalDown = d; totalUp = u;
+        JSONArray previous = connections;
         connections = array(snapshot,"connections");
-        if (!collect) { previous.clear(); return; }
+        if (!collect) return;
         String day = date("yyyy-MM-dd",System.currentTimeMillis());
         JSONObject today = object(history,day);
         if (bytesDown+bytesUp > 0) {
             add(today,"download",bytesDown); add(today,"upload",bytesUp);
             set(history,day,today); dirty = true;
         }
-        Set<String> seen = new HashSet<>();
-        for (int i=0;i<Math.min(4096,connections.length());i++) {
+        if (!ranks) return;
+        // Only rank the first sample, but find those IDs anywhere in the
+        // preceding live snapshot, including when collection was paused.
+        int count = Math.min(RANK_SAMPLE,connections.length());
+        Map<String,JSONObject> baseline = new HashMap<>();
+        for (int i=0;i<count;i++) {
+            JSONObject item = connections.optJSONObject(i);
+            if (item!=null) baseline.put(item.optString("id"),null);
+        }
+        for (int i=0;i<previous.length();i++) {
+            JSONObject item = previous.optJSONObject(i);
+            if (item!=null) baseline.replace(item.optString("id"),item);
+        }
+        for (int i=0;i<count;i++) {
             JSONObject item = connections.optJSONObject(i);
             if (item == null) continue;
             String id = item.optString("id");
             long rx = item.optLong("download"), tx = item.optLong("upload");
-            long[] before = previous.put(id,new long[]{rx,tx});
-            seen.add(id);
-            if (!ranks) continue;
-            long change = before == null ? rx+tx : rx+tx-before[0]-before[1];
+            JSONObject before = baseline.put(id,item);
+            long change = before == null ? rx+tx : rx+tx-before.optLong("download")-before.optLong("upload");
             if (change <= 0) continue;
             String path = "DIRECT".equals(route(item)) ? "direct" : "proxy";
             String host = host(item);
@@ -80,7 +89,6 @@ final class Traffic {
             add(names,host,change);
             set(today,path,names); set(history,day,today); dirty = true;
         }
-        previous.keySet().retainAll(seen);
     }
     synchronized JSONObject summary(int days, String which) {
         long d=0,u=0;

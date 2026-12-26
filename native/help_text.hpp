@@ -47,13 +47,13 @@ inline QString helpText(const QString& title, int language) {
             "DNS عمومی نام مقصد و DNS گره نشانی پراکسی را پیدا می‌کند. برای حفظ تنظیمات حساب، قسمت گره را خالی بگذارید. سرویس DNS دامنه‌های درخواستی را می‌بیند."
         }},
         {u"智能优选", {
-            "只比较当前组直接列出且未被排除的节点。若当前节点与最快节点的延迟相差不超过 30 毫秒，就保留当前节点。",
-            "Only eligible nodes listed directly in this group are tested. To avoid frequent switches, MaoLink keeps the current node if it is within 30 ms of the fastest.",
-            "只比較目前群組直接列出且未被排除的節點。目前節點與最快節點相差不超過 30 毫秒時會保留，避免頻繁切換。",
-            "현재 그룹에 직접 등록된 노드 중 제외되지 않은 노드만 비교합니다. 가장 빠른 노드와 차이가 30ms 이내면 현재 노드를 유지합니다.",
-            "このグループに直接登録された除外対象外のノードだけを比較します。最速のノードとの差が 30 ミリ秒以内なら現在のノードを維持します。",
-            "Chỉ so sánh các máy chủ được liệt kê trực tiếp trong nhóm và chưa bị loại trừ. Nếu chênh lệch với máy chủ nhanh nhất không quá 30 ms, MaoLink giữ máy chủ hiện tại.",
-            "فقط گره‌هایی مقایسه می‌شوند که مستقیماً در این گروه فهرست شده‌اند و مستثنا نیستند. اگر اختلاف با سریع‌ترین گره حداکثر ۳۰ میلی‌ثانیه باشد، گره فعلی حفظ می‌شود."
+            "在当前组未排除的节点中，结合本轮延迟与近 7 天的稳定性选线。稳健减少切换，均衡兼顾两者，灵敏更重视当前延迟。右键节点查看历史。",
+            "Eligible nodes in this group are ranked by current latency and seven-day stability. Conservative switches less, Balanced weighs both, and Responsive favors recent speed. Right-click a node for history.",
+            "在目前群組未排除的節點中，依本輪延遲與近 7 天穩定性選線。穩健減少切換，均衡兼顧兩者，靈敏更重視目前延遲。右鍵節點查看紀錄。",
+            "현재 그룹에서 제외되지 않은 노드의 지연 시간과 7일간 안정성을 비교합니다. 안정 모드는 전환 횟수를 줄이고, 민감 모드는 현재 속도를 우선합니다. 기록은 노드를 우클릭하세요.",
+            "このグループの候補を現在の遅延と直近 7 日間の安定性で比較します。安定重視は切り替えを抑え、応答重視は現在の速度を優先します。履歴は右クリックで表示します。",
+            "So sánh độ trễ hiện tại và độ ổn định trong 7 ngày của các máy chủ đủ điều kiện. Chế độ ổn định ít đổi máy chủ hơn, chế độ nhạy ưu tiên tốc độ hiện tại. Nhấp chuột phải để xem lịch sử.",
+            "گره‌های مجاز این گروه بر اساس تأخیر فعلی و پایداری هفت روز اخیر مقایسه می‌شوند. حالت پایدار کمتر تغییر می‌کند و حالت حساس سرعت فعلی را در اولویت می‌گذارد. برای دیدن سابقه روی گره راست‌کلیک کنید."
         }},
         {u"订阅自动选择", {
             "内核按订阅设置定期选线。点选节点会将它固定，内核运行时点击「恢复自动选择」即可解除。",

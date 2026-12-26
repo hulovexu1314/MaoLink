@@ -5,6 +5,7 @@
 #include "policy.hpp"
 #include "routing.hpp"
 #include "groups.hpp"
+#include "loopback_port.hpp"
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -84,6 +85,7 @@ struct VerifiedCore {
         resources = fs::path(root.toStdWString()) / L"core";
         const auto binary = concord ? ConcordBackend::executable : MihomoBackend::executable;
         path = build.bundled() ? resources / binary : fs::path(build.file.toStdWString());
+        require(path.filename() == binary, "代理内核文件名无效，请恢复内置版本或重新更新");
         const string expected = concord        ? ConcordBackend::digest
                                 : build.bundled() ? MihomoBackend::digest
                                                   : build.digest.toStdString();
@@ -345,35 +347,49 @@ void validateMode(const string& mode) {
     require(mode == "rule" || mode == "global" || mode == "direct", "未知的代理模式");
 }
 
-int availablePort(int port) {
-    WSADATA data{};
-    require(WSAStartup(MAKEWORD(2, 2), &data) == 0, "网络组件初始化失败");
-    struct Socket {
-        SOCKET fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-        ~Socket() {
-            if (fd != INVALID_SOCKET)
-                closesocket(fd);
-            WSACleanup();
-        }
-    } s;
-    BOOL exclusive = TRUE;
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(static_cast<u_short>(port));
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    int len = sizeof addr;
-    require(s.fd != INVALID_SOCKET &&
-                setsockopt(s.fd, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<char*>(&exclusive),
-                           sizeof exclusive) == 0 &&
-                bind(s.fd, reinterpret_cast<sockaddr*>(&addr), len) == 0 &&
-                getsockname(s.fd, reinterpret_cast<sockaddr*>(&addr), &len) == 0,
-            port ? "本地代理端口已被占用或不可用，请更换端口" : "无法分配控制端口");
-    return ntohs(addr.sin_port);
+int availablePort(int port, bool needsUdp = false) {
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        LoopbackPort tcp(SOCK_STREAM, port);
+        require(tcp.port(), port ? "本地代理端口已被占用或不可用，请更换端口" : "无法分配控制端口");
+        if (!needsUdp || LoopbackPort(SOCK_DGRAM, tcp.port()).port())
+            return tcp.port();
+        if (port)
+            break; // Only the offline tests can request a different ephemeral port.
+    }
+    throw std::runtime_error("本地代理 UDP 端口已被占用或不可用，请更换端口");
 }
 
-// A successful bind probe is insufficient. Require both sockets to belong to the
+template <typename Table, typename Match>
+int countUdp(ULONG family, DWORD pid, Match match) {
+    DWORD bytes = 0;
+    std::vector<BYTE> buffer;
+    for (int attempt = 0;; ++attempt) {
+        const auto result = GetExtendedUdpTable(buffer.data(), &bytes, FALSE, family, UDP_TABLE_OWNER_PID, 0);
+        if (result == NO_ERROR)
+            break;
+        if (result != ERROR_INSUFFICIENT_BUFFER || !bytes || attempt >= 2)
+            return -1;
+        buffer.resize(bytes);
+    }
+    const auto table = reinterpret_cast<const Table*>(buffer.data());
+    int count = 0;
+    for (DWORD i = 0; i < table->dwNumEntries; ++i) {
+        const auto& row = table->table[i];
+        if (row.dwOwningPid == pid && match(row))
+            ++count;
+    }
+    return count;
+}
+
+bool ownsUdpPort(DWORD pid, int port) {
+    return countUdp<MIB_UDPTABLE_OWNER_PID>(AF_INET, pid, [port](const auto& row) {
+        return row.dwLocalAddr == htonl(INADDR_LOOPBACK) && ntohs(static_cast<u_short>(row.dwLocalPort)) == port;
+    }) > 0;
+}
+
+// A successful bind probe is insufficient. Require all listeners to belong to the
 // process we started before sending its controller secret or enabling system proxy.
-bool ownsListeners(DWORD pid, int port, int controller) {
+bool ownsListeners(DWORD pid, int port, int controller, bool needsUdp) {
     DWORD bytes = 0;
     GetExtendedTcpTable(nullptr, &bytes, FALSE, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0);
     std::vector<BYTE> buffer(bytes);
@@ -393,7 +409,7 @@ bool ownsListeners(DWORD pid, int port, int controller) {
         if (p == controller)
             api = true;
     }
-    return mixed && api;
+    return mixed && api && (!needsUdp || ownsUdpPort(pid, port));
 }
 
 bool tunActive() {
@@ -554,6 +570,14 @@ void Engine::stop() noexcept {
     std::lock_guard guard(controls_);
     stopLocked();
 }
+void Engine::cancelProxyStart() noexcept {
+    std::lock_guard guard(controls_);
+    if (auto s = session_.exchange(nullptr)) {
+        if (s->guarded && !s->tunPrepared && s->proc.remote)
+            s->proc.remote->stop(true);
+        s->close();
+    }
+}
 void Engine::stopLocked() noexcept {
     if (auto s = session_.exchange(nullptr))
         s->close();
@@ -561,6 +585,17 @@ void Engine::stopLocked() noexcept {
 bool Engine::running() const noexcept {
     auto s = session_.load();
     return s && s->proc.alive();
+}
+UdpEndpoints Engine::udpEndpoints() const {
+    // Only called for an explicit diagnostic export. Never keep addresses or ports.
+    const auto s = session_.load();
+    if (!s || !s->proc.alive())
+        return {};
+    const auto pid = s->proc.pid();
+    const auto any = [](const auto&) { return true; };
+    const UdpEndpoints counts{countUdp<MIB_UDPTABLE_OWNER_PID>(AF_INET, pid, any),
+                              countUdp<MIB_UDP6TABLE_OWNER_PID>(AF_INET6, pid, any)};
+    return s->proc.alive() ? counts : UdpEndpoints{};
 }
 std::shared_ptr<Engine::Session> Engine::live() const {
     auto s = session_.load();
@@ -581,10 +616,11 @@ void Engine::check(const string& yaml) const {
 void Engine::start(const string& yaml, int port, const string& mode, bool tun, const Json& overlay,
                    const string& group, bool deferTun, const std::set<string>& excluded, bool unifiedDelay,
                    const Json& nodeDns, const Json& policy, const string& primary, bool validateOnly,
-                   const RuntimeOptions& opts, bool protectNetwork) {
+                   const RuntimeOptions& opts, bool protectNetwork, const string& requiredNode,
+                   const string& requiredType, bool proxyOnlyWarmup, bool requireAutoCandidate) {
     std::lock_guard guard(controls_);
     if (!testHome_.empty() && port == 0)
-        port = availablePort(0);
+        port = availablePort(0, !image_.isConcord());
     require(port >= 1024 && port <= 65535, "混合代理端口应在 1024 至 65535 之间");
     validateMode(mode);
     const bool service = testHome_.empty() && serviceMode::enabled();
@@ -614,10 +650,12 @@ void Engine::start(const string& yaml, int port, const string& mode, bool tun, c
     s->auth = L"Authorization: Bearer " + wstring(secret.begin(), secret.end()) +
               L"\r\nContent-Type: application/json\r\n";
     // Filtered copies of shared selectors are internal to automatic paths.
+    bool kernelSelection = false;
     for (size_t i = 0; i < publicCount; ++i) {
         const auto& selector = selectors.at(i);
         if (!selectable(selector))
             continue;
+        kernelSelection |= selector.at("type") == "url-test";
         if (selector.at("name") == group)
             s->active = s->order.size();
         s->order.push_back(selector.at("name"));
@@ -648,8 +686,32 @@ void Engine::start(const string& yaml, int port, const string& mode, bool tun, c
     }
     applyNodeDns(config, nodeDns);
     opts.apply(config);
-    if (protectNetwork)
+    const bool globalOnly = protectNetwork || proxyOnlyWarmup;
+    if (globalOnly)
         proxyOnly(config, s->order, s->current(), s->exits.landing);
+    // Check the exact graph after provider expansion, keyword filtering and
+    // removal of direct targets. The broker must not arm WFP for a stale pin.
+    const bool clientSelection = requireAutoCandidate && !kernelSelection;
+    if (!requiredType.empty() || !requiredNode.empty() || clientSelection) {
+        require(group == s->current(), "原代理组已变更，未自动重连，请重新选择");
+        const auto& groups = config.at("proxy-groups");
+        const auto it = std::find_if(groups.begin(), groups.end(), [&](const auto& g) {
+            return g.at("name") == group;
+        });
+        require(it != groups.end(), "原代理组已变更，未自动重连，请重新选择");
+        const auto type = it->at("type") == "url-test" ? "URLTest" : "Selector";
+        require(requiredType.empty() || requiredType == type, "原代理组已变更，未自动重连，请重新选择");
+        const auto& members = it->at("proxies");
+        require(requiredNode.empty() || std::find(members.begin(), members.end(), requiredNode) != members.end(),
+                "原节点已不在该组，请重新选择");
+        // Client-side selection only probes leaves of the active group. Other
+        // selectors remain available for manual use, even if all leaves are excluded.
+        if (clientSelection)
+            require(std::any_of(members.begin(), members.end(), [&](const auto& member) {
+                        const auto& name = member.template get_ref<const string&>();
+                        return s->names.contains(name) && !excluded.contains(name);
+                    }), "没有符合优选条件的节点，请调整关键词或关闭优选");
+    }
     if (protectNetwork || service)
         serviceMode::checkPolicy(config);
     const auto runtime = CoreController::configuration(config);
@@ -661,21 +723,24 @@ void Engine::start(const string& yaml, int port, const string& mode, bool tun, c
     require(!testHome_.empty() || (service == serviceMode::enabled() && !serviceMode::operationPending()),
             "运行模式已变更，请稍后重试");
     stopLocked();
-    availablePort(port);
+    // Mihomo binds the mixed port for both transports. Check before requesting
+    // persistent WFP filters. Concord uses per-association UDP relay ports.
+    const bool needsUdp = !core.concord;
+    availablePort(port, needsUdp);
     const auto launchMode = protectNetwork ? LaunchMode::ProtectedService
                             : service      ? LaunchMode::Service
                                            : LaunchMode::User;
     s->proc.launch(core, testHome_, runtime, launchMode, geo);
     try {
         const auto until = GetTickCount64() + 12000;
-        while (!ownsListeners(s->proc.pid(), port, s->controller)) {
+        while (!ownsListeners(s->proc.pid(), port, s->controller, needsUdp)) {
             require(s->proc.alive(), "代理内核在监听前退出");
             require(GetTickCount64() < until, "无法确认本机混合代理和控制端口，请检查端口占用");
             Sleep(75);
         }
         s->proc.profile.close();
         const auto cfg = s->request(L"/configs");
-        require(CoreController::matches(cfg, port, protectNetwork ? "global" : mode), "内核监听设置与请求不符");
+        require(CoreController::matches(cfg, port, globalOnly ? "global" : mode), "内核监听设置与请求不符");
         const auto liveProxies = s->request(L"/proxies");
         size_t groupIndex = 0;
         for (const auto& item : config.at("proxy-groups")) {
@@ -782,8 +847,27 @@ void Engine::setMode(const string& mode) {
     require(!s->guarded || mode == "global", "严格防泄漏连接使用全局代理模式");
     if (mode == "global")
         s->choose("GLOBAL", s->exits.landing.empty() ? s->current() : s->exits.landing);
-    s->request(L"/configs", L"PATCH", {{"mode", mode}});
-    require(s->request(L"/configs").at("mode") == mode, "无法确认当前代理模式");
+    // A timeout can occur after the core has applied the PATCH. Only a read
+    // of the requested mode can confirm it. Never retry the write or trust
+    // the previous mode while a delayed request might still take effect.
+    try {
+        s->request(L"/configs", L"PATCH", {{"mode", mode}});
+    } catch (...) {
+        // The same read-back protocol covers a lost PATCH response.
+    }
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        try {
+            const auto actual = s->request(L"/configs").at("mode").get<string>();
+            if (!testHome_.empty() && testModeRead_)
+                testModeRead_(actual);
+            if (actual == mode)
+                return;
+        } catch (...) {
+            // A transient control error is recoverable on the second read.
+        }
+    }
+    stopLocked();
+    throw std::runtime_error("无法确认代理模式，已停止内核。请核对模式后重新连接");
 }
 int Engine::delay(const string& name, bool http) const {
     auto s = live();

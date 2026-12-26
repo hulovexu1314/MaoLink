@@ -1,5 +1,9 @@
 #include "window.hpp"
 #include "preferences.hpp"
+#include "plan_usage.hpp"
+#include "subscription_merge.hpp"
+#include "subscription_store.hpp"
+#include <QDesktopServices>
 #include <QtEndian>
 #include <tuple>
 
@@ -101,16 +105,32 @@ bool ml::Subscription::due(qint64 now) const {
     return !url.isEmpty() && hours > 0 && now - std::max(updated, attempted) >= hours * hour;
 }
 
+QString ml::Subscription::usageSummary() const {
+    return url.isEmpty() ? QString() : ml::plan::Usage(usage).summary();
+}
+bool ml::Subscription::usageWarning() const {
+    return !url.isEmpty() && !ml::plan::Usage(usage).warnings.isEmpty();
+}
+
 Json ml::Subscription::state(bool active) const {
     Json item = {{"name", name.toStdString()}, {"url", url.toStdString()},
                  {"file", file.toStdString()}, {"updated", updated},
                  {"attempted", attempted},     {"hours", hours},
                  {"failed", failed},           {"count", count}};
+    if (!name.isEmpty()) {
+        item["libraryId"] = libraryId.toStdString();
+        item["snapshot"] = snapshot;
+        if (snapshot && !mergedFrom.isEmpty())
+            item["mergedFrom"] = mergedFrom.join(',').toStdString();
+    }
+    if (!url.isEmpty() && !usage.empty())
+        item["usage"] = usage;
     if (!active) {
         item["archive"] = archive.toStdString();
         item["group"] = group.toStdString();
         item["choice"] = choice.toStdString();
         item["pinned"] = pinned;
+        item["selectionExpired"] = selectionExpired;
         item["simple"] = simple;
         item["auto"] = automatic;
     }
@@ -121,11 +141,19 @@ ml::Subscription ml::Subscription::read(const Json& item) {
     Subscription source;
     auto text = [&](const char* key) { return QString::fromStdString(item.value(key, "")); };
     source.name = text("name");
+    if (QRegularExpression("^[a-f0-9]{32}$").match(text("libraryId")).hasMatch())
+        source.libraryId = text("libraryId");
+    source.snapshot = item.value("snapshot", false);
+    if (source.snapshot && !text("mergedFrom").isEmpty())
+        source.mergedFrom = text("mergedFrom").split(',');
     source.url = text("url");
+    if (!source.url.isEmpty() && item.contains("usage") && item.at("usage").is_object())
+        source.usage = item.at("usage");
     source.file = text("file");
     source.group = text("group");
     source.choice = text("choice");
     source.pinned = item.value("pinned", false);
+    source.selectionExpired = item.value("selectionExpired", false);
     source.simple = item.value("simple", false);
     source.automatic = item.value("auto", false);
     source.failed = item.value("failed", false);
@@ -139,35 +167,35 @@ ml::Subscription ml::Subscription::read(const Json& item) {
     return source;
 }
 
+#include "subscription_library.inc"
+
 void Window::restoreSubscriptions(const Json& state) {
     subscriptions.clear();
     activeSubscription = -1;
     cachedAccount = {};
     if (!accountSource && loggedIn() && state.contains("accountCache")) {
-        try {
-            cachedAccount = Entry::read(state.at("accountCache"));
-        } catch (const Json::exception&) {
-            log("账号缓存不可用，请重新同步", Level::Warning);
-        }
+        // As with manual entries, a partial read must block the next profile
+        // write instead of silently discarding an otherwise usable archive.
+        cachedAccount = Entry::read(state.at("accountCache"));
+        if (cachedAccount.archive.isEmpty())
+            throw std::runtime_error("账号快照缺失");
     }
     const int current = state.value("activeSubscription", -1);
     auto list = state.find("subscriptions");
     if (list != state.end() && list->is_array()) {
+        // Skipping an unreadable item would silently delete it on the next
+        // settings save. Let loadProfile roll back the whole partial restore.
         for (size_t i = 0; i < list->size(); ++i) {
-            try {
-                auto entry = Entry::read(list->at(i));
-                if (current == int(i) && !accountSource && ready()) {
-                    activeSubscription = int(subscriptions.size());
-                    entry.count = data.files.count;
-                    entry.updated = updated;
-                    entry.url = subscription;
-                    entry.archive.clear();
-                } else if (entry.archive.isEmpty())
-                    continue;
-                subscriptions.append(std::move(entry));
-            } catch (const Json::exception&) {
-                log("一份订阅的本机记录不可用");
-            }
+            auto entry = Entry::read(list->at(i));
+            if (current == int(i) && !accountSource && ready()) {
+                activeSubscription = int(subscriptions.size());
+                entry.count = data.files.count;
+                entry.updated = updated;
+                entry.url = subscription;
+                entry.archive.clear();
+            } else if (entry.archive.isEmpty())
+                throw std::runtime_error("订阅快照缺失");
+            subscriptions.append(std::move(entry));
         }
     }
     // Legacy profiles have exactly one manual source, possibly alongside an
@@ -190,6 +218,7 @@ void Window::rememberSubscription() {
     previous.group = groupName;
     previous.choice = choice;
     previous.pinned = explicitChoice;
+    previous.selectionExpired = selectionExpired;
     previous.automatic = autoOn;
     previous.simple = simple;
     if (previous.archive.isEmpty())
@@ -221,13 +250,13 @@ bool Window::saveSubscriptions(QList<Entry> next, int current) {
     return false;
 }
 
-void Window::applySubscription(QList<Entry> next, int index, account::Result result, bool same, bool warm) {
+bool Window::applySubscription(QList<Entry> next, int index, account::Result result, bool same, bool warm) {
     if (connected() || ending)
-        return;
+        return false;
     const bool unchanged =
         same && ready() && result.files.yaml == data.files.yaml && result.routing == data.routing;
     const auto old =
-        std::make_tuple(subscription, updated, accountSource, choice, groupName, autoOn, explicitChoice, simple,
+        std::make_tuple(subscription, updated, accountSource, choice, groupName, autoOn, explicitChoice, selectionExpired, simple,
                         lastConnection, interrupted, allowLoginTun, cachedAccount);
     if (accountSource && loggedIn() && ready() && index >= 0) {
         Entry snapshot;
@@ -235,6 +264,7 @@ void Window::applySubscription(QList<Entry> next, int index, account::Result res
         snapshot.group = groupName;
         snapshot.choice = choice;
         snapshot.pinned = explicitChoice;
+        snapshot.selectionExpired = selectionExpired;
         snapshot.automatic = autoOn;
         snapshot.simple = simple;
         snapshot.updated = updated;
@@ -266,6 +296,7 @@ void Window::applySubscription(QList<Entry> next, int index, account::Result res
         choice = entry.choice;
         groupName = entry.group;
         explicitChoice = entry.pinned;
+        selectionExpired = entry.selectionExpired;
         autoOn = entry.automatic;
         simple = entry.simple;
     }
@@ -274,11 +305,11 @@ void Window::applySubscription(QList<Entry> next, int index, account::Result res
     auto previous = std::exchange(data, std::move(result));
     if (!saveSubscriptions(std::move(next), index)) {
         data = std::move(previous);
-        std::tie(subscription, updated, accountSource, choice, groupName, autoOn, explicitChoice, simple,
+        std::tie(subscription, updated, accountSource, choice, groupName, autoOn, explicitChoice, selectionExpired, simple,
                  lastConnection, interrupted, allowLoginTun, cachedAccount) = old;
         if (page != Import && page != Login)
             render(page);
-        return;
+        return false;
     }
     if (!unchanged) {
         cancelMeasure();
@@ -288,16 +319,24 @@ void Window::applySubscription(QList<Entry> next, int index, account::Result res
         history.clear();
         filter.clear();
         information.clear();
+        const bool alreadyExpired = selectionExpired;
         indexNodes();
+        if (selectionExpired && !alreadyExpired)
+            save(); // Persist the re-selection requirement for this source.
     }
     log(index < 0 ? "已删除本地订阅"
                   : QString("已载入订阅，可用节点 %1 个，跳过 %2 条").arg(data.files.count).arg(data.skipped));
     render(!ready() ? Profile : page == Import || page == Login ? Home : page);
     if (warm && ready() && !running)
         launch(false);
+    return true;
 }
 
 void Window::importData(QString text, QString file, QString name, int replace) {
+    if (profileBlocked) {
+        notify("请先在订阅管理中重新读取本机档案");
+        return;
+    }
     if (busy || ending)
         return;
     if (looksLikeAddress(name)) {
@@ -343,6 +382,8 @@ void Window::importData(QString text, QString file, QString name, int replace) {
     }
     const bool activate = replace < 0 ? !connected() : active;
     auto entry = subscriptions.value(index);
+    entry.snapshot = false;
+    entry.mergedFrom.clear();
     entry.file = file;
     entry.url = url;
     if (url.isEmpty())
@@ -398,7 +439,7 @@ void Window::fetchSubscription(Entry item, QString text, int index, bool activat
         subscriptionRefreshPending = true;
     // A background fetch must not replace a source that was edited, removed or
     // activated during the request, or interrupt a newly opened local listener.
-    auto current = [this, automatic, index, activate, item] {
+    auto current = [this, automatic, index, activate, item, flat] {
         if (!automatic)
             return true;
         subscriptionRefreshPending = false;
@@ -406,13 +447,16 @@ void Window::fetchSubscription(Entry item, QString text, int index, bool activat
             (activeSubscription == index) != activate || (activate && (connected() || running || page != Home)))
             return false;
         const auto& now = subscriptions.at(index);
-        return now.url == item.url && now.name == item.name && now.updated == item.updated &&
+        return (activate ? simple : now.simple) == flat &&
+               now.url == item.url && now.name == item.name && now.updated == item.updated &&
                now.attempted == item.attempted && now.hours == item.hours;
     };
+    const auto testRoot = !network ? QString{} : testProfilePath.isEmpty() ? QDir::tempPath()
+                                                                         : QFileInfo(testProfilePath).absolutePath();
     task(
         [this, item, text, index, activate, automatic, current, same, flat, net = network, savedPort = port,
          exclusions = terms, checkPolicy = policy, unified = unifiedDelay, core = chosenCore(), opts = runtime,
-         replacing]() mutable -> Done {
+         replacing, testRoot]() mutable -> Done {
             auto result = !item.file.isEmpty()  ? account::importFile(item.file.toStdWString())
                           : !item.url.isEmpty() ? account::subscribe(item.url.toStdWString(), net)
                                                 : account::importText(text.toStdString());
@@ -423,11 +467,14 @@ void Window::fetchSubscription(Entry item, QString text, int index, bool activat
                 // overwriting a usable snapshot or dropping the active connection.
                 auto excluded = filteredNames(result, exclusions, flat);
                 ml::Engine verifier;
+                if (!testRoot.isEmpty())
+                    verifier.setTestCoreHome(testRoot.toStdWString());
                 verifier.setCore(core);
                 verifier.start(result.files.yaml, savedPort, "rule", false, flat ? Json::object() : result.routing,
                                {}, true, excluded, unified, {}, checkPolicy, {}, true, opts);
             }
-            if (!activate)
+            item.usage = std::move(result.subscriptionUsage);
+            if (!activate || index >= 0)
                 item.capture(result);
             item.updated = item.attempted = QDateTime::currentMSecsSinceEpoch();
             item.failed = false;
@@ -437,20 +484,35 @@ void Window::fetchSubscription(Entry item, QString text, int index, bool activat
                     return;
                 auto apply = [this, item = std::move(item), result = std::move(result), index, same, activate,
                               automatic]() mutable {
-                    if (activate && !same)
+                    if (activate)
                         rememberSubscription();
+                    const auto original = subscriptions.value(index);
+                    const bool changed = index >= 0 && !original.archive.isEmpty() && original.archive != item.archive;
                     auto next = subscriptions;
                     const int selected = index < 0 ? int(next.size()) : index;
-                    if (index < 0)
+                    if (automatic && !activate) {
+                        // A user can switch to this entry, pick a node and switch
+                        // back during the download. Only the snapshot is ours.
+                        auto& saved = next[index];
+                        saved.archive = std::move(item.archive);
+                        saved.usage = std::move(item.usage);
+                        saved.count = item.count;
+                        saved.updated = item.updated;
+                        saved.attempted = item.attempted;
+                        saved.failed = item.failed;
+                    } else if (index < 0)
                         next.append(std::move(item));
                     else
                         next[index] = std::move(item);
                     if (activate) {
-                        applySubscription(std::move(next), selected, std::move(result), same, !automatic);
+                        if (applySubscription(std::move(next), selected, std::move(result), same, !automatic) && changed)
+                            SubscriptionLibrary::save(*this,original,false);
                         return;
                     }
                     if (!saveSubscriptions(std::move(next), activeSubscription))
                         return;
+                    if (changed)
+                        SubscriptionLibrary::save(*this,original,false);
                     log(index < 0 ? "已添加订阅，当前配置保持不变" : "已更新非当前订阅，当前配置保持不变");
                     if (page == Profile || (!automatic && page == Import))
                         render(Profile);
@@ -544,7 +606,8 @@ void Window::deleteSubscription(int index) {
         return;
     const bool active = index == activeSubscription;
     const int other = index == 0 ? 1 : 0;
-    auto message = "从本机删除「" + subscriptions.at(index).name + "」？原始文件和服务端订阅不受影响。";
+    auto message = "从本机删除「" + subscriptions.at(index).name + "」？原始文件和服务端订阅不受影响。"
+                   "独立快照和旧版本仍保留，可在「备份与历史」单独删除。";
     if (active && connected())
         message += "这会断开当前连接。";
     if (active && subscriptions.size() > 1)
@@ -577,6 +640,31 @@ void Window::chooseSubscriptionFile(const QString& name) {
 }
 
 void Window::profile(QVBoxLayout* body) {
+    if (profileBlocked) {
+        body->addWidget(label("本机档案读取失败，已暂停保存", "h3"));
+        body->addWidget(label("请检查文件占用、目录权限和当前 Windows 账号，然后重新读取。"
+                              "如档案无法恢复且需要重新开始，请先退出程序，将数据目录中的 profile.dpapi "
+                              "移到其他目录备份，再启动 MaoLink。", "muted", true));
+        body->addWidget(button("重新读取", [this] {
+            if (busy || ending)
+                return;
+            if (!loadProfile()) {
+                notify("仍无法读取档案，已保留原文件");
+                return;
+            }
+            render(Profile);
+            notify("本机档案已恢复，可手动连接");
+        }, "primary", "RefreshCw", "retryProfile"));
+        body->addWidget(button("打开数据目录", [this] {
+            try {
+                if (QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(profilePath()).absolutePath())))
+                    return;
+            } catch (...) {
+            }
+            notify("无法打开本机数据目录，请检查目录权限");
+        }, "subtle", "FolderOpen", "openProfileFolder"));
+        return;
+    }
     const bool first = !hasSubscription();
     const bool accountSelected = accountActive();
     auto card = surface("card");
@@ -602,6 +690,14 @@ void Window::profile(QVBoxLayout* body) {
     header->addWidget(paste);
     header->addWidget(button(
         "本地文件", [this] { chooseSubscriptionFile(); }, "subtle", "FileUp", "addSubscriptionFile"));
+    auto tools = row(nullptr, 6, 10, 0);
+    layout->addLayout(tools);
+    tools->addStretch();
+    if (subscriptions.size() + int(SubscriptionLibrary::haveAccountNodes(*this)) >= 2)
+        tools->addWidget(button("合并订阅", [this] { SubscriptionLibrary::merge(*this); },
+                                "text", "Layers3", "mergeSubscriptions"));
+    tools->addWidget(button("备份与历史", [this] { SubscriptionLibrary::history(*this); },
+                            "text", "Clock3", "subscriptionHistory"));
 
     // Every source has a compact summary. Its management controls and any active
     // configuration belong to the same row, so they cannot appear under another source.
@@ -634,6 +730,12 @@ void Window::profile(QVBoxLayout* body) {
         top->addWidget(toggle);
         if (account && loggedIn())
             stack->addWidget(accountPlan());
+        if (!account) {
+            const auto& plan = subscriptions.at(index);
+            const auto usage = plan.usageSummary();
+            if (!usage.isEmpty())
+                stack->addWidget(label(usage, plan.usageWarning() ? "warning" : "muted", true));
+        }
         auto panel = new QWidget;
         panel->setObjectName(account ? "accountDetails" : "subscriptionDetails" + key);
         stack->addWidget(panel);
@@ -720,13 +822,24 @@ void Window::profile(QVBoxLayout* body) {
         const auto& item = subscriptions.at(i);
         const auto key = QString::number(i);
         const auto glyph = !item.url.isEmpty() ? "Link2" : !item.file.isEmpty() ? "FileText" : "Clipboard";
-        const auto source = !item.url.isEmpty()    ? QString("HTTPS")
+        const auto source = item.snapshot          ? QString("独立快照")
+                            : !item.url.isEmpty()   ? QString("HTTPS")
                             : !item.file.isEmpty() ? ui::caption("本地文件")
                                                    : ui::caption("粘贴导入");
         auto summary = source + "   ·   " + ui::caption("%1 个节点").arg(item.count);
         if (item.updated > 0)
             summary += "   ·   " + QDateTime::fromMSecsSinceEpoch(item.updated).toString("MM-dd HH:mm");
         auto panel = entry(i, glyph, item.name, summary);
+        if (!item.url.isEmpty()) {
+            const ml::plan::Usage plan(item.usage);
+            QStringList detail;
+            if (plan.used >= 0)
+                detail << "已用 " + plan.bytes(plan.used);
+            if (plan.expiry > 0)
+                detail << QDateTime::fromMSecsSinceEpoch(plan.expiry).toString("到期时间 yyyy-MM-dd HH:mm");
+            detail << (plan.summary().isEmpty() ? "服务商未提供套餐信息" : "套餐信息随订阅更新");
+            panel->addWidget(label(detail.join("  ·  "), "muted", true));
+        }
         auto actions = row(nullptr, 6);
         panel->addLayout(actions);
         if (!item.url.isEmpty()) {
@@ -755,8 +868,14 @@ void Window::profile(QVBoxLayout* body) {
         } else {
             actions->addStretch();
         }
-        actions->addWidget(button(
-            "更新", [this, i] { updateSubscription(i); }, "text", "RefreshCw", "updateSubscription" + key));
+        actions->addWidget(button("备份", [this, i] { SubscriptionLibrary::backup(*this,i); },
+                                  "text", {}, "backupSubscription" + key));
+        if (!item.mergedFrom.isEmpty())
+            actions->addWidget(button("重新合并", [this, i] { SubscriptionLibrary::refresh(*this,i); },
+                                      "text", "RefreshCw", "refreshMerge" + key));
+        else
+            actions->addWidget(button(
+                item.snapshot ? "重新粘贴" : "更新", [this, i] { updateSubscription(i); }, "text", "RefreshCw", "updateSubscription" + key));
         actions->addWidget(button(
             "重命名",
             [this, i] {

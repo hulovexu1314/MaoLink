@@ -1,4 +1,4 @@
-// Build-time tool: embed-native.exe <stageDir> <outDir>
+// Build-time tool: EmbedNative.exe <stageDir> <outDir>
 // Only the independent executables, routing databases and notices are packaged.
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0A00
@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <bcrypt.h>
 #include <compressapi.h>
+#include "../native/windows_images.hpp"
 
 #include <algorithm>
 #include <array>
@@ -103,8 +104,9 @@ std::vector<std::string> inputs(const fs::path& stage) {
     checkPath(stage, true);
     checkPath(stage / "core", true);
     checkPath(stage / "licenses", true);
-    std::vector<std::string> files{"MaoLinkService.exe", "core/mihomo-windows-amd64-compatible-v1.19.35.exe",
-                                   "core/concord-v0.1.1.3-x86_64-pc-windows-msvc.exe",
+    std::vector<std::string> files{fs::path(ml::images::service).string(),
+                                   "core/" + fs::path(ml::images::mihomo).string(),
+                                   "core/" + fs::path(ml::images::concord).string(),
                                    "core/Country.mmdb", "core/geosite.dat"};
     const auto before = files.size();
     for (const auto& entry : fs::directory_iterator(stage / "licenses")) {

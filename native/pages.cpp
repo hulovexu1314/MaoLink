@@ -2,6 +2,7 @@
 #include "service_mode.hpp"
 #include "quota.hpp"
 #include "connections.hpp"
+#include "policy_editor.hpp"
 #include "preferences.hpp"
 #include "terminal.hpp"
 #include "flags.hpp"
@@ -212,9 +213,17 @@ void Window::shell() {
     }
     head->addWidget(label(title, "h2"));
     head->addStretch();
-    if (page == Home)
-        head->addWidget(
-            button("网站测试与 IP", [this] { navigate(NetworkTools); }, "text", "Globe2", "homeNetwork"));
+    if (page == Home) {
+        if (homeModules & HomeFlows)
+            head->addWidget(button("实时连接", [this] { navigate(Connections); }, "text", "Activity", "homeFlows"));
+        if (homeModules & HomeTools)
+            head->addWidget(button("网络诊断与测试", [this] { navigate(NetworkTools); }, "text", "Globe2", "homeNetwork"));
+        auto* edit = button("", [this] { customizeHome(); }, "text", "SlidersHorizontal", "editHome");
+        edit->setFixedWidth(36);
+        edit->setToolTip("自定义概览");
+        edit->setAccessibleName(edit->toolTip());
+        head->addWidget(edit);
+    }
     if (page != Profile)
         head->addWidget(label(running ? "●  内核已就绪" : "●  内核已停止", running ? "ok" : "chip"));
     if (page != Profile && running && !connected())
@@ -227,6 +236,20 @@ void Window::shell() {
         body->addWidget(label(information, "warning", true));
     if ((page == Home || page == Nodes) && (simple || !routingError.isEmpty()))
         routingControls(body);
+    if (page == Home && ready() && effectiveMode() == "rule" && !policy.at("services").empty()) {
+        QStringList selectors;
+        for (const auto& group : groups)
+            selectors << QString::fromStdString(group.name);
+        if (selectors.isEmpty() && !groupName.isEmpty())
+            selectors << groupName;
+        const auto missing = ui::unavailableServices(policy.at("services"), selectors, endpoints);
+        if (!missing.isEmpty()) {
+            auto* warning = row();
+            warning->addWidget(label(missing.join("、") + "的出口已失效，将拒绝匹配的请求。", "warning", true), 1);
+            warning->addWidget(button("重新选择出口", [this] { navigate(CustomRules); }, "text", "Waypoints"));
+            body->addLayout(warning);
+        }
+    }
     switch (page) {
     case Home:
         home(body, scroll->viewport());
@@ -235,7 +258,38 @@ void Window::shell() {
         nodes(body);
         break;
     case Connections:
-        body->addWidget(ui::connections(engine, &workers), 1);
+        body->addWidget(ui::connections(engine, &workers, [this, session = connectedAt](Json entry) {
+            if (busy || ending || page != Connections)
+                return;
+            auto next = policy;
+            auto& rules = next.at("rules");
+            for (const auto& rule : rules)
+                if (rule.at("type") == entry.at("type") &&
+                    (rule.at("value") == entry.at("value") ||
+                     (entry.at("type") == "PROCESS-NAME" &&
+                      QString::fromStdString(rule.at("value").get<std::string>()).compare(
+                          QString::fromStdString(entry.at("value").get<std::string>()), Qt::CaseInsensitive) == 0))) {
+                    notify("该匹配条件已有规则，请在设置管理中编辑。");
+                    return;
+                }
+            auto prompt = QString("在自定义规则首位添加 %1 · %2 → %3？")
+                              .arg(QString::fromStdString(entry.at("type").get<std::string>()),
+                                   QString::fromStdString(entry.at("value").get<std::string>()),
+                                   QString::fromStdString(entry.at("target").get<std::string>()));
+            if (!next.value("rulesEnabled", false) && !rules.empty())
+                prompt += "\n将同时打开自定义规则开关，已有的启用项也将生效。";
+            if (effectiveMode() != "rule")
+                prompt += "\n当前路由模式保持不变，切换到规则模式后生效。";
+            if (!confirm(this, "确认创建规则", prompt) || busy || ending || page != Connections || next != policy)
+                return;
+            if (session != connectedAt || !running) {
+                notify("连接状态已变更，请重新选择连接。");
+                return;
+            }
+            rules.insert(rules.begin(), entry);
+            next["rulesEnabled"] = true;
+            savePolicy(std::move(next), false);
+        }), 1);
         break;
     case Profile:
         profile(body);
@@ -259,8 +313,68 @@ void Window::shell() {
     else
         body->addStretch(page == Home ? 0 : 1);
 }
+void Window::customizeHome() {
+    auto* editor = new QDialog(this);
+    if (network)
+        editor->setAttribute(Qt::WA_DontShowOnScreen);
+    editor->setAttribute(Qt::WA_DeleteOnClose);
+    editor->setWindowTitle("自定义概览");
+    editor->setMinimumWidth(340);
+    auto* layout = column(editor, 12, 20, 18);
+    layout->addWidget(label("显示在连接概览中", "h3"));
+    layout->addWidget(label("连接按钮和当前节点始终保留。", "muted", true));
+    QList<QCheckBox*> boxes;
+    for (const auto& [key, title] : QList<QPair<int, QString>>{
+            {HomeModes, "路由模式与连接方式"}, {HomeStats, "本次用量与速率"}, {HomeChart, "速率曲线"},
+            {HomeQuota, "套餐摘要（订阅提供时）"}, {HomeTools, "网络诊断与测试入口"}, {HomeFlows, "实时连接入口"}}) {
+        auto* box = new QCheckBox(title, editor);
+        box->setObjectName("homeOption" + QString::number(key));
+        box->setProperty("module", key);
+        box->setChecked(homeModules & key);
+        layout->addWidget(box);
+        boxes << box;
+    }
+    boxes.at(2)->setEnabled(boxes.at(1)->isChecked());
+    connect(boxes.at(1), &QCheckBox::toggled, boxes.at(2), [chart = boxes.at(2)](bool enabled) {
+        if (!enabled)
+            chart->setChecked(false);
+        chart->setEnabled(enabled);
+    });
+    auto* footer = row();
+    layout->addLayout(footer);
+    footer->addWidget(button("恢复默认", [boxes] {
+        for (auto* box : boxes)
+            box->setChecked(DefaultHome & box->property("module").toInt());
+    }, "text", "", "homeReset"));
+    footer->addStretch();
+    footer->addWidget(button("取消", [editor] { editor->reject(); }));
+    footer->addWidget(button("保存", [editor] { editor->accept(); }, "primary", "", "homeSave"));
+    connect(editor, &QDialog::accepted, this, [this, boxes] {
+        int mask = 0;
+        for (auto* box : boxes)
+            if (box->isChecked())
+                mask |= box->property("module").toInt();
+        if (!(mask & HomeStats))
+            mask &= ~HomeChart;
+        if (!network) {
+            QSettings prefs(local::dataDir() + "/appearance.ini", QSettings::IniFormat);
+            prefs.setValue("homeModules", mask);
+            prefs.sync();
+            if (prefs.status() != QSettings::NoError) {
+                notify("概览设置未能保存");
+                return;
+            }
+        }
+        homeModules = mask;
+        if (page == Home)
+            render(Home);
+    });
+    editor->open();
+}
 void Window::home(QVBoxLayout* body, QWidget* viewport) {
     auto statCard = surface();
+    statCard->setObjectName("homeStatistics");
+    statCard->setHidden(!(homeModules & HomeStats));
     statCard->setMaximumHeight(340);
     auto overview = new OverviewLayout(body, viewport, statCard);
     auto hero = new Hero(connected());
@@ -391,8 +505,28 @@ void Window::home(QVBoxLayout* body, QWidget* viewport) {
     current->addWidget(button(
         ready() ? "切换节点" : "选择订阅", [this] { render(ready() ? Nodes : Profile); }, "subtle",
         "ChevronRight"));
+    if (homeModules & HomeQuota) {
+        QString usage;
+        bool warning = false;
+        if (accountActive() && (!data.quotaTotal.empty() || !data.quotaUsed.empty() || !data.expire.empty())) {
+            const auto summary = quotaSummary(data);
+            usage = QString("剩余 %1   ·   已用 %2   ·   到期 %3").arg(summary.left, summary.used,
+                           date(QString::fromStdWString(data.expire)));
+            warning = summary.usedPercent.value_or(0) >= 90;
+        } else if (!accountActive() && activeSubscription >= 0 && activeSubscription < subscriptions.size()) {
+            usage = subscriptions.at(activeSubscription).usageSummary();
+            warning = subscriptions.at(activeSubscription).usageWarning();
+        }
+        if (!usage.isEmpty()) {
+            auto* plan = label(usage, warning ? "warning" : "muted", true);
+            plan->setObjectName("homeQuota");
+            plan->setTextFormat(Qt::PlainText);
+            controls->addWidget(plan);
+        }
+    }
     auto options = card(controls);
-    controls->setStretch(controls->count() - 2, 1);
+    options->parentWidget()->setHidden(!(homeModules & HomeModes));
+    controls->setStretchFactor(current->parentWidget(), 1);
     controls->setStretch(controls->count() - 1, 2);
     int m = int(modes.indexOf(effectiveMode())), r = int(routes.indexOf(route));
     auto item = line(options, "Waypoints", "路由模式",
@@ -445,8 +579,11 @@ void Window::home(QVBoxLayout* body, QWidget* viewport) {
     upView = stat(1, "上传");
     statsLine->addLayout(rates);
     graph = new Chart;
+    graph->setHidden(!(homeModules & HomeChart));
     graph->setMinimumHeight(64);
     statsLine->addWidget(graph, 1);
+    if (!(homeModules & HomeChart))
+        statsLine->addStretch();
     auto separator = surface("rule");
     separator->setFixedSize(1, 52);
     statsLine->addWidget(separator);
@@ -475,10 +612,15 @@ void Window::metrics() {
     upView->setText(fmt(stats.up) + "/s");
     downView->setText(fmt(stats.down) + "/s");
     totalView->setText(fmt(stats.upTotal + stats.downTotal));
-    graph->values = history;
-    graph->update();
+    if ((homeModules & (HomeStats | HomeChart)) == (HomeStats | HomeChart)) {
+        graph->values = history;
+        graph->update();
+    }
 }
 void Window::nodes(QVBoxLayout* body) {
+    pollLink(true);
+    if (ready() && (!healthUpdated.isValid() || healthUpdated.elapsed() > 900000))
+        refreshHealth();
     auto panel = card(body, "smart");
     const auto* test = urlTest(groupName);
     if (test) {
@@ -493,8 +635,25 @@ void Window::nodes(QVBoxLayout* body) {
     } else if (hasAutoGroup()) {
         line(panel, "Waypoints", "订阅自动选择", "在下方选择自动组，由内核按订阅规则测速选线。");
     } else {
-        auto controls = line(panel, "Sparkles", "智能优选", "每 5 分钟复测，延迟相近时保留当前节点。");
-        controls->addWidget(label(autoOn ? "●  已开启" : "●  未开启", autoOn ? "ok" : "chip"));
+        auto controls = line(panel, "Sparkles", "智能优选", "每 5 分钟复测，兼顾近 7 天稳定性与本轮延迟。");
+        auto level = new QComboBox;
+        level->setObjectName("smartLevel");
+        level->setAccessibleName("优选灵敏度");
+        level->addItems({"稳健", "均衡", "灵敏"});
+        level->setCurrentIndex(smartLevel);
+        level->setToolTip("稳健更看重稳定性，适合会议。均衡兼顾延迟，灵敏更快跟随当前测速。");
+        connect(level, &QComboBox::activated, level, [this, level](int index) {
+            const int old = smartLevel;
+            smartLevel = index;
+            if (!save()) {
+                smartLevel = old;
+                level->setCurrentIndex(old);
+            } else if (autoOn && running && !remaining) {
+                reconfirm = false;
+                measure(true);
+            }
+        });
+        controls->addWidget(level);
         auto run = button(
             autoOn ? "重新优选" : "开启优选", [this] { setAuto(true, keys->text(), true); },
             autoOn ? "subtle" : "primary", autoOn ? "RefreshCw" : "Zap", "smart");
@@ -519,7 +678,7 @@ void Window::nodes(QVBoxLayout* body) {
         "subtle", "Plus"));
     edit->addWidget(
         button("保存关键词", [this] { setAuto(autoOn, keys->text(), autoOn); }, "subtle", {}, "saveKeys"));
-    panel->addWidget(label("排除词用于自动选线，手选组保留全部节点。右键节点可对比 HTTP 和 HTTPS 延迟。",
+    panel->addWidget(label("排除词仅用于自动选线。右键节点可查看近 7 天健康度、对比 HTTP 和 HTTPS 延迟。",
                            "muted", true));
     panel->addWidget(rule());
     auto status = row();
@@ -565,6 +724,9 @@ void Window::nodes(QVBoxLayout* body) {
                     continue;
                 groupName = target;
                 choice = QString::fromStdString(g.now);
+                if (selectionExpired)
+                    information.clear();
+                selectionExpired = false;
                 explicitChoice = g.type == "Selector" || !g.fixed.empty();
                 autoOn = false;
                 autoInfo.clear();
@@ -600,15 +762,16 @@ void Window::nodes(QVBoxLayout* body) {
                 notify(e);
             });
     });
-    toolbar->addWidget(button(
-        sort ? "原顺序" : "按延迟",
-        [this] {
-            sort = !sort;
-            reorderGrid();
-            if (auto b = content->findChild<QPushButton*>("sort"))
-                b->setText(sort ? "原顺序" : "按延迟");
-        },
-        "subtle", "ListFilter", "sort"));
+    auto ordering = new QComboBox;
+    ordering->setObjectName("sort");
+    ordering->setAccessibleName("节点排序");
+    ordering->addItems({"原始顺序", "延迟优先", "稳定优先"});
+    ordering->setCurrentIndex(sort);
+    connect(ordering, &QComboBox::activated, ordering, [this](int index) {
+        sort = index;
+        reorderGrid();
+    });
+    toolbar->addWidget(ordering);
     pingButton = button(
         remaining ? QString("剩余 %1").arg(remaining) : "全部测速", [this] { measure(false); }, "primary",
         "Activity", "ping");
@@ -623,6 +786,47 @@ void Window::nodes(QVBoxLayout* body) {
     gridArea = new QWidget;
     body->addWidget(gridArea);
     drawGrid();
+}
+int Window::stability(const QString& node) const {
+    const auto it = healthNodes.find(node.toStdString());
+    return it == healthNodes.end() ? -1 : it->value("score", -1);
+}
+void Window::showHealth(const QString& node) {
+    auto it = healthNodes.find(node.toStdString());
+    QString text = "暂无记录，请先测速。每个节点 30 秒内只记录一次，满 3 次后显示评分。";
+    if (it != healthNodes.end()) {
+        auto get = [&](const char* field) { return it->at(field).get<int>(); };
+        auto ms = [](int n) { return QString::number(n) + " ms"; };
+        QStringList trend;
+        for (const auto& value : it->at("trend")) {
+            const auto n = value.get<int>();
+            trend << (n < 0 ? QStringLiteral("—") : n == 0 ? QStringLiteral("超时") : QString::number(n));
+        }
+        text = QString("健康度  %1     可用率  %2%（%3 / %4）\n"
+                       "中位延迟  %5     波动  %6     飙升率  %7\n\n"
+                       "每 24 小时中位延迟（从早到晚，毫秒）\n%8\n"
+                       "最近采样  %9\n\n波动为 P90 与中位数之差。健康度按可用率扣除波动和飙升影响。")
+            .arg(get("score") < 0 ? "满 3 次后评分" : QString::number(get("score")) + " 分")
+            .arg(get("uptime")).arg(get("ok")).arg(get("count"))
+            .arg(get("ok") ? ms(get("median")) : "—", get("ok") ? ms(get("spread")) : "—",
+                 get("ok") ? QString::number(get("spikes")) + "%" : "—", trend.join("  ·  "),
+                 QDateTime::fromSecsSinceEpoch(it->at("last").get<qint64>()).toString("MM-dd HH:mm"));
+    }
+    QMessageBox dialog(this);
+    dialog.setWindowTitle("近 7 天健康度");
+    dialog.setTextFormat(Qt::PlainText);
+    dialog.setText(node);
+    dialog.setInformativeText(text + "\n\n仅保存在本机，按网络、订阅和测速方式区分。");
+    auto clear = dialog.addButton("清空全部历史", QMessageBox::DestructiveRole);
+    dialog.addButton("关闭", QMessageBox::RejectRole);
+    dialog.exec();
+    if (dialog.clickedButton() == clear && confirm(this, "清空测速历史", "清空本机所有网络和订阅的测速记录？")) {
+        healthCache = Json::object();
+        healthNodes.clear();
+        healthBlocked = false;
+        persistHealth();
+        drawGrid();
+    }
 }
 void Window::updateDelayLabel(const QString& node) {
     auto* value = delayLabels.value(node).data();
@@ -644,7 +848,14 @@ QStringList Window::gridNodes() const {
         order.reserve(list.size());
         for (const auto& node : list) {
             const auto value = delays.value(node);
-            order.insert(node, value > 0 ? value : INT_MAX);
+            if (sort == 2) {
+                const auto it = healthNodes.find(node.toStdString());
+                const int score = stability(node);
+                const int typical = score >= 0 ? it->value("median", 0) : 0;
+                order.insert(node, score < 0 ? INT_MAX : (100 - score) * 65536 + (typical ? typical : 65535));
+            } else {
+                order.insert(node, value > 0 ? value : INT_MAX);
+            }
         }
         std::stable_sort(list.begin(), list.end(),
                          [&](const auto& a, const auto& b) { return order.value(a) < order.value(b); });
@@ -728,6 +939,7 @@ void Window::drawGrid() {
             connect(box, &QWidget::customContextMenuRequested, box, [this, box, node](QPoint pos) {
                 auto menu = new QMenu(box);
                 menu->setAttribute(Qt::WA_DeleteOnClose);
+                menu->addAction("近 7 天健康度", this, [this, node] { showHealth(node); });
                 auto compare = menu->addAction(ui::caption("对比 HTTP / HTTPS 延迟"), this,
                                                [this, node] { compareDelay(node); });
                 compare->setEnabled(!remaining && !busy);
@@ -756,9 +968,13 @@ void Window::drawGrid() {
         auto detail = ready() ? types.value(node, protocol(node)) : QString("仅预览");
         if (urlTest(node))
             detail = "订阅自动组";
+        if (const auto score = stability(node); score >= 0)
+            detail += QString("  ·  健康 %1").arg(score);
         if (types.contains(node) && local::excluded(terms, node))
             detail += "   自动时排除";
-        v->addWidget(label(detail, "muted"));
+        auto subtitle = label(detail, "muted");
+        subtitle->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        v->addWidget(subtitle);
         int ms = delays.value(node);
         auto lat = label(ms > 0 ? QString::number(ms) + " ms" : ms < 0 ? "超时" : "", "muted");
         delayLabels.insert(node, lat);
@@ -860,6 +1076,11 @@ QWidget* Window::accountPlan() {
     if (accountActive())
         heading->addWidget(button("刷新用量", [this] { refreshUsage(true); }, "text", "RefreshCw", "refreshUsage"));
     plan->addWidget(quota(data));
+    if (accountActive() && usageRefreshPaused()) {
+        auto* paused = label("网络保护尚未解除，自动刷新已暂停。用量来自上次更新。", "muted", true);
+        paused->setObjectName("usageRefreshPaused");
+        plan->addWidget(paused);
+    }
     QString reset = date(QString::fromStdWString(data.resetAt));
     bool ok = false;
     const auto days = QString::fromStdWString(data.resetDays).toInt(&ok);
@@ -999,8 +1220,17 @@ void Window::selectMode(const QString& value) {
                 return apply;
             },
             [this](QString error) {
-                if (page == Home)
-                    render(Home);
+                if (!engine.running()) {
+                    information = error;
+                    log(error, Level::Error);
+                    disconnectCore([this, error] {
+                        render(page);
+                        notify(error);
+                    }, StopReason::Failure);
+                    return;
+                }
+                if (page == Home || page == Settings)
+                    render(page);
                 notify(error);
             });
 }
@@ -1231,7 +1461,7 @@ void Window::proxySettings(QVBoxLayout* body) {
     listener->addWidget(copy);
     panel->addWidget(rule());
     auto terminal = terminalControls(
-        port, terminalEnabled, terminalShell,
+        port, terminalEnabled, terminalShell, [this] { return terminalProxyReady(); },
         [this](bool state, int shell) {
             terminalEnabled = state;
             terminalShell = shell;
@@ -1247,6 +1477,8 @@ void Window::proxySettings(QVBoxLayout* body) {
         if (connected() || busy || unifiedDelay == (i == 0))
             return;
         unifiedDelay = (i == 0);
+        healthNodes.clear();
+        healthUpdated.invalidate();
         delays.clear();
         autoInfo.clear();
         save();

@@ -5,18 +5,21 @@ Build the Release target first. Run from any working directory:
 This script never starts the application, the core, or any network download.
 #>
 [CmdletBinding()]
-param([switch]$CheckOnly)
+param(
+    [switch]$CheckOnly,
+    [ValidatePattern('^(?:[A-Za-z0-9][A-Za-z0-9_-]{0,39})?$')][string]$PackageLabel = ''
+)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
-$version = '2.6.0'
+$version = '2.7.0'
 $archiveName = "MaoLink-$version-windows-x64.zip"
 $build = Join-Path $PSScriptRoot 'build-native\msvc'
 $release = Join-Path $build 'Release'
 $dist = Join-Path $PSScriptRoot 'dist'
-$target = Join-Path $dist $version
+$folderName = if ($PackageLabel) { "$version-$PackageLabel" } else { $version }
 $inputs = [ordered]@{}
 $hashes = @{}
 
@@ -38,6 +41,9 @@ function Get-DistributionHash([string]$Path) {
 function Add-DistributionFile([string]$Name, [string]$Source, [string]$Expected = '') {
     if ($inputs.Contains($Name) -or $Name -notmatch '^(?:(?:core|licenses|platforms)/)?[A-Za-z0-9_-][A-Za-z0-9_.-]+$') {
         throw "Invalid or duplicate package member: $Name"
+    }
+    if ($Name -match '\.exe$' -and [IO.Path]::GetFileName($Name).Length -gt 15) {
+        throw "Executable exceeds the short-name budget: $Name"
     }
     $hash = Get-DistributionHash $Source
     if ($Expected -and $Expected -ne $hash) { throw "SHA-256 mismatch: $Name" }
@@ -65,8 +71,8 @@ $assets = [ordered]@{
     'Qt6Concurrent.dll' = '1967EDF825A01350740017D223593CC86EA82DBF48F8BE41CBBC2226306A22F8'
     'Qt6Svg.dll' = 'EFAF94C5C757A430EC5B89FC209089B14171B5CCE945DB961C32264F1CC99F80'
     'platforms/qwindows.dll' = '12577A7C4F2230BBEA53F279573D7E3D1A08D631197855481E1E1580F61BB877'
-    'core/mihomo-windows-amd64-compatible-v1.19.35.exe' = 'C9FD94DDD922BBF0151D046F3B3DB4F4BE02DA9F8BFC32CF288ACDE0CD507F27'
-    'core/concord-v0.1.1.3-x86_64-pc-windows-msvc.exe' = 'F1F4BDC92FA0B06CF4CD639998FE8493A400C2288C431529C981D642D58D674B'
+    'core/mihomo.exe' = 'C9FD94DDD922BBF0151D046F3B3DB4F4BE02DA9F8BFC32CF288ACDE0CD507F27'
+    'core/concord.exe' = 'F1F4BDC92FA0B06CF4CD639998FE8493A400C2288C431529C981D642D58D674B'
     'core/Country.mmdb' = '875730720C3FB8523F9A868D11A94E08041F9BC4487CB80D2D207497B76A9294'
     'core/geosite.dat' = 'F29EF6FA36CF87A34A9892F87CC9B27E37D162A1AFCA024FDD746B8CA3277729'
 }
@@ -76,7 +82,7 @@ $exe = Join-Path $release 'MaoLink.exe'
 Add-DistributionFile 'MaoLink.exe' $exe
 $digestFile = Join-Path $release 'generated\service_mode_digest.hpp'
 if ((Get-Content -LiteralPath $digestFile -Raw) -notmatch 'MAOLINK_HOST_DIGEST "([a-f0-9]{64})"') { throw 'Missing service digest.' }
-Add-DistributionFile 'MaoLinkService.exe' (Join-Path $release 'MaoLinkService.exe') $Matches[1]
+Add-DistributionFile 'MaoLinkSvc.exe' (Join-Path $release 'MaoLinkSvc.exe') $Matches[1]
 $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
 if ($info.ProductName -ne 'MaoLink' -or $info.FileVersion -ne "$version.0") { throw 'Unexpected MaoLink build version.' }
 foreach ($name in $assets.Keys) {
@@ -226,7 +232,7 @@ Assert-PlainDirectory $dist
 $dist = (Resolve-Path -LiteralPath $dist).ProviderPath
 $stage = Join-Path $dist ('.native-stage-' + [guid]::NewGuid().ToString('N'))
 $old = Join-Path $dist ('.native-old-' + [guid]::NewGuid().ToString('N'))
-$target = Join-Path $dist $version
+$target = Join-Path $dist $folderName
 [void](New-Item -Path $stage -ItemType Directory)
 try {
     New-PortableArchive $stage

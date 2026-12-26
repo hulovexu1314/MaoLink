@@ -19,7 +19,7 @@ final class Subscriptions {
     volatile String pending = "";
     Subscriptions(App app) { this.app = app; }
     Profile read(JSONObject entry) throws Exception {
-        return !entry.has("blob") ? null : new Profile(entry.getString("blob"),app.vault.get(entry.getString("blob")));
+        return !entry.has("blob") ? null : new Profile(entry.getString("blob"),app.vault.get(entry.getString("blob")),entry);
     }
     private static String kind(JSONObject entry) { return entry.optString("kind"); }
     static boolean account(JSONObject entry) { return "account".equals(kind(entry)); }
@@ -32,6 +32,7 @@ final class Subscriptions {
         return null;
     }
     static String caption(JSONObject item) {
+        if (item.optBoolean("snapshot")) return "独立快照";
         switch (kind(item)) {
             case "url": return https(item.optString("origin")).getHost();
             case "file": return "本地文件";
@@ -71,11 +72,11 @@ final class Subscriptions {
             if (offline && current) app.offline();
             set(item,values);
             if (offline && current && app.profile!=null) {
-                app.profile.normalizeSelection(item);
-                new Core(app,app.profile,next,item,false,true).validate();
-                app.tests.reset();
-            }
-            app.commit(next);
+                Profile target = new Profile(app.profile.blob,app.profile.config,item);
+                target.normalizeSelection(item);
+                new Core(app,target,next,item,false,true).validate();
+                install(next,target);
+            } else app.commit(next);
         },done);
     }
     void remove(String id) {
@@ -140,7 +141,8 @@ final class Subscriptions {
                         if (!"content".equals(uri.getScheme())) throw new IllegalArgumentException("请选择系统文档提供的文件");
                         raw = Util.read(app.getContentResolver().openInputStream(uri),LIMIT);
                     }
-                    if (raw==null && type.equals("url")) raw = download(source.getString("origin"));
+                    if (raw==null && type.equals("url"))
+                        raw = request(https(source.getString("origin")),null,null,15000,LIMIT,source);
                     if (raw==null) throw new IllegalArgumentException("请重新粘贴配置内容");
                     config = Native.parse(raw,source.optBoolean("nodesOnly"));
                 }
@@ -156,7 +158,7 @@ final class Subscriptions {
     }
     private static Profile parseProfile(JSONObject source,byte[] config) throws Exception {
         if (config==null) return null;
-        try { return new Profile(id(),config); }
+        try { return new Profile(id(),config,obj()); }
         catch (Exception e) {
             if (!account(source)) throw e;
             set(source,"profileIssue","账号配置缺少可用节点或代理组，请检查订阅后重试");
@@ -170,6 +172,9 @@ final class Subscriptions {
         set(item,"profileIssue",issue);
         app.commit(next);
         app.log(2,issue);
+    }
+    void addSnapshot(JSONObject source,byte[] config) throws Exception {
+        replace(source,new Profile(id(),config,source),false);
     }
     private void replace(JSONObject source, Profile parsed, boolean activate) throws Exception {
         JSONObject next = copy(app.state);
@@ -212,9 +217,11 @@ final class Subscriptions {
         boolean select = current || (activate || !next.has("active")) && app.status==App.OFF;
         JSONObject candidate=copy(item);
         if (account(item)) set(candidate,"primary",source.optString("primary"));
-        parsed.normalizeSelection(candidate);
         try {
             if (current) app.offline();
+            if (!candidate.optString("exclude").isEmpty())
+                parsed = new Profile(parsed.blob,parsed.config,candidate);
+            parsed.normalizeSelection(candidate);
             new Core(app,parsed,next,candidate,false,true).validate();
             if (select) app.offline();
         } catch (Exception e) {
@@ -230,9 +237,23 @@ final class Subscriptions {
         }
         if (select) set(next,"active",sourceId);
         String before = item.optString("blob");
+        List<String> evicted=Collections.emptyList();
+        if (original!=null && !before.isEmpty() && !account(original)) {
+            boolean changed=true;
+            try { changed=!Arrays.equals(app.vault.get(before),parsed.config); }
+            catch (Exception unavailable) { app.log(2,"旧配置暂时无法读取，已保留到历史记录"); }
+            if (changed) {
+                evicted=LocalVersions.push(next,LocalVersions.version(next,original,before,false));
+                before="";
+            }
+            if (!source.has("mergedFrom")) item.remove("snapshot");
+        }
+        if ("url".equals(kind(item))) set(item,"usage",object(source,"usage"));
         String name = safeName(item.optString("name"));
         if (name.isEmpty()) name = caption(item);
-        String group = parsed.group(candidate), choice = parsed.selected(candidate);
+        String group = parsed.group(candidate);
+        boolean keepChoice = parsed.groups.get(group).contains(candidate.optString("node"));
+        String choice = parsed.selected(candidate,!keepChoice && ConnectionPolicy.strict(next));
         if (!parsed.automatic.isEmpty()) item.remove("smart");
         set(item,"name",safeName(name),"blob",parsed.blob,"at",System.currentTimeMillis(),
                 "count",parsed.protocols.size(),"skipped",parsed.skipped,"rules",parsed.rules,
@@ -243,6 +264,7 @@ final class Subscriptions {
             else app.commit(next);
         } catch (Exception failed) { app.vault.discard(parsed.blob); throw failed; }
         app.vault.discard(before);
+        for (String old:evicted) app.vault.discard(old);
         if ("file".equals(kind(item))) {
             try {
                 app.getContentResolver().takePersistableUriPermission(

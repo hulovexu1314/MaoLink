@@ -25,7 +25,7 @@ class Lease {
     virtual ~Lease() = default;
     virtual bool alive() const noexcept = 0;
     virtual unsigned long pid() const noexcept = 0;
-    virtual void stop() noexcept = 0;
+    virtual void stop(bool cancelProxyStart = false) noexcept = 0;
     virtual nlohmann::json request(const std::wstring& path, const wchar_t* method, const nlohmann::json& body,
                                    int timeout) const = 0;
 };

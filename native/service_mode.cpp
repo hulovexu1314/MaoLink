@@ -29,7 +29,10 @@ Status inspect() noexcept {
         if (!svc && GetLastError() == ERROR_SERVICE_DOES_NOT_EXIST)
             return {State::Missing};
         wstring command;
-        require(svc && owned(svc.get(), &command));
+        const auto image = svc ? installedImage(svc.get(), &command) : ServiceImage::Unknown;
+        require(image != ServiceImage::Unknown);
+        if (image == ServiceImage::Legacy)
+            return {State::Outdated};
         static const auto digest = Verified(QCoreApplication::applicationFilePath().toStdWString()).digest;
         if (!command.ends_with(L" " + wstring(digest.begin(), digest.end())))
             return {State::Outdated};
@@ -118,11 +121,11 @@ class Remote final : public Lease {
         return !closed && PeekNamedPipe(pipe.get(), nullptr, 0, nullptr, &available, nullptr);
     }
     DWORD pid() const noexcept override { return childPid; }
-    void stop() noexcept override {
+    void stop(bool cancelProxyStart = false) noexcept override {
         if (closed.exchange(true))
             return;
         try {
-            wire::send(pipe.get(), "stop", 800);
+            wire::send(pipe.get(), cancelProxyStart ? "undo" : "stop", 800);
             if (receive(pipe.get(), 4000, 16) == "stopped")
                 wire::send(pipe.get(), "ok", 500);
         } catch (...) {

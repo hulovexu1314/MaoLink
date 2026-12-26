@@ -10,6 +10,29 @@ import static io.maolink.app.Palette.*;
 import static io.maolink.app.Util.*;
 
 final class Overview extends Ui {
+    private static final String[] MODULES={"路由模式与连接方式","本次用量与速率","速率曲线","订阅套餐摘要","网络诊断与服务检测","网站测试与 IP","实时连接"};
+    private static final int DEFAULT_HOME=63;
+    private boolean visible(int section) {
+        return (state.optInt("homeModules",DEFAULT_HOME)&(1<<section))!=0;
+    }
+    void customize() {
+        boolean[] selected=new boolean[MODULES.length];
+        String[] names=MODULES.clone();
+        for (int i=0;i<names.length;i++) { selected[i]=visible(i); names[i]=t(names[i]); }
+        show(builder().setTitle("自定义概览").setMultiChoiceItems(names,selected,(d,i,v)->{
+                    selected[i]=v;
+                    android.widget.ListView choices=((android.app.AlertDialog)d).getListView();
+                    if (i==2 && v) { selected[1]=true; choices.setItemChecked(1,true); }
+                    if (i==1 && !v) { selected[2]=false; choices.setItemChecked(2,false); }
+                })
+                .setNegativeButton(t("取消"),null)
+                .setNeutralButton("恢复默认",(d,i)->app.save("homeModules",DEFAULT_HOME))
+                .setPositiveButton(t("保存"),(d,k)->{
+                    int mask=0;
+                    for (int i=0;i<selected.length;i++) if (selected[i]) mask|=1<<i;
+                    app.save("homeModules",mask);
+                }),false);
+    }
     private TextView time,rx,tx,total,node;
     private Plot down,up;
     private TextView latency;
@@ -33,7 +56,7 @@ final class Overview extends Ui {
             call="查看账号";
         }
         FrameLayout hero=new FrameLayout(a); hero.setBackground(panel()); hero.setClipToOutline(true);
-        add(body,hero,MATCH_PARENT,170,0,0,4,0,0);
+        add(body,hero,MATCH_PARENT,empty?170:140,0,0,4,0,0);
         hero.addView(new Waves(),new FrameLayout.LayoutParams(MATCH_PARENT,MATCH_PARENT));
         LinearLayout content=row();
         content.setPadding(dp(17),0,dp(14),0); hero.addView(content,new FrameLayout.LayoutParams(MATCH_PARENT,MATCH_PARENT));
@@ -75,6 +98,9 @@ final class Overview extends Ui {
             else if (app.status!=App.STOPPING) MaoVpn.stop(app);
         });
         add(content,power,112,WRAP_CONTENT);
+        if (!empty && ConnectionPolicy.mode(state).equals("rule") &&
+                ServiceRouting.unavailable(profile,object(object(state,"policy"),"services")))
+            hint(body,"服务分流的出口已失效，将拒绝匹配的请求。请到「设置管理 → 分流」重新选择出口。").setTextColor(p.red);
 
         if (!empty && status==App.OFF && strict && app.needsVpnLock) {
             LinearLayout protection=card();
@@ -84,10 +110,10 @@ final class Overview extends Ui {
         }
         if (!empty) {
             LinearLayout chosen=card(body,11,13,12), r=actions(chosen,0);
-            String name=profile.selected(sub);
+            String name=profile.selected(sub,strict);
             nodeIcon=flag(name); add(r,nodeIcon,40,40); space(r,10);
             LinearLayout n=column(); fill(r,n);
-            node=one(name.isEmpty()?t("自动选择"):name,15,p.ink,true);
+            node=one(name.isEmpty()?(profile.first(profile.group(sub),strict).isEmpty()?"此组没有可用代理":t("自动选择")):name,15,p.ink,true);
             put(n,node,0);
             put(n,one(sub.optString("name")+"  ·  "+profile.group(sub),12,p.muted,false),4);
             space(r,6);
@@ -99,6 +125,27 @@ final class Overview extends Ui {
             add(r,icon("ChevronRight",18,p.accent),18,18);
             click(r,()->a.tab(MainActivity.NODES));
         }
+        if (visible(3) && !empty) {
+            String usage=PlanUsage.summary(sub);
+            JSONObject accountData=sub.optJSONObject("account");
+            if (accountData!=null) usage="剩余 "+Services.quantity(accountData.optString("left"))+
+                    "   ·   到期 "+Services.time(accountData.optString("expires"));
+            if (!usage.isEmpty()) link(card(body,11,14,8),"WalletCards","套餐用量",usage,()->a.tab(MainActivity.SUBS));
+        }
+        if (visible(0)) modes(vpn,strict);
+        if (visible(1)) statistics();
+        if (visible(4) || visible(5)) {
+            LinearLayout links=actions(body,11);
+            if (visible(4)) act(links,"诊断与服务检测",false,()->a.open(Checkup.TITLE));
+            if (visible(5)) act(links,"网站测试与 IP",false,()->a.open("网站测试与 IP"));
+        }
+        if (visible(6)) {
+            LinearLayout footer=actions(body,5);
+            TextView active=center(t("实时连接")+"   ›",14,p.accent,false);
+            add(footer,active,0,46,1,0,0,0,0); click(active,()->a.open("实时连接"));
+        }
+    }
+    private void modes(boolean vpn,boolean strict) {
         LinearLayout modes=card(body,11,14,12);
         String[] note={"按订阅与自定义规则分流","全部流量经过所选代理组","全部流量直接连接"};
         int mode=index(MODES,ConnectionPolicy.mode(state));
@@ -106,12 +153,16 @@ final class Overview extends Ui {
                 "规则模式按分流规则依次匹配。全局模式将请求交给当前代理组，直连模式不使用远端代理。");
         put(modes,segments(MODE_NAMES,mode,k->app.mode(MODES[k])),9);
         space(modes,12); rule(modes,0); space(modes,11);
-        section(modes,"Cable","连接方式",vpn?"接管设备网络":"仅供手动配置代理的应用使用",
+        section(modes,"Cable","连接方式",vpn?AppRouting.summary(state):"仅供手动配置代理的应用使用",
                 "VPN 通过系统授权接管设备流量。仅本地端口会开启 HTTP 与 SOCKS5 监听，需在其他应用中填写本机代理地址。切换前请断开。");
         put(modes,segments(new String[]{"VPN 模式","仅本地端口"},vpn?0:1,
                 k->{if (strict && k!=0) app.toast("严格保护需要 VPN。要仅使用本地端口，请先在「设置管理 → 网络」开启「允许直连回退」");
+                    else if (k!=0 && !"all".equals(state.optString("applicationMode","all")))
+                        app.toast("请先在「设置管理 → 分流」将按应用代理恢复为全部应用");
                     else off(()->app.edit(true,null,"vpn",k==0));}),9);
 
+    }
+    private void statistics() {
         LinearLayout stats=card(body,11,14,12);
         LinearLayout title=actions(stats,0);
         fill(title,text(t("本次用量"),14,p.ink,true));
@@ -119,12 +170,11 @@ final class Overview extends Ui {
         add(title,icon("ChevronRight",17,p.muted),17,17);
         click(title,()->a.open("本机流量统计"));
         LinearLayout r=actions(stats,9);
-        rx=meter(r,p.green,"ArrowDown","下载"); down=new Plot(p.green); add(r,down,0,34,1,8,0,0,0);
+        rx=meter(r,p.green,"ArrowDown","下载");
+        if (visible(2)) { down=new Plot(p.green); add(r,down,0,34,1,8,0,0,0); }
         r=actions(stats,5);
-        tx=meter(r,p.accent,"ArrowUp","上传"); up=new Plot(p.accent); add(r,up,0,34,1,8,0,0,0);
-        TextView tools=center(t("网站测试与 IP")+"   ›",14,p.accent,false);
-        add(body,tools,MATCH_PARENT,45,0,0,4,0,0);
-        click(tools,()->a.open("网站测试与 IP"));
+        tx=meter(r,p.accent,"ArrowUp","上传");
+        if (visible(2)) { up=new Plot(p.accent); add(r,up,0,34,1,8,0,0,0); }
     }
     private void section(LinearLayout parent,String icon,String title,String hint,String help) {
         LinearLayout r=actions(parent,0);
@@ -141,7 +191,7 @@ final class Overview extends Ui {
         add(r,rate,91,WRAP_CONTENT,0,7,0,0,0); return rate;
     }
     private String currentNode() {
-        String selected=profile.selected(sub);
+        String selected=profile.selected(sub,ConnectionPolicy.strict(state));
         return profile.protocols.containsKey(selected) ? selected : app.traffic.current;
     }
     private void updateLatency() {
@@ -177,10 +227,11 @@ final class Overview extends Ui {
     @Override void tick() {
         if (time!=null) time.setText(duration(app.traffic.seconds()));
         if (node!=null) updateLatency();
+        if (total==null) return;
         long[][] series=app.traffic.series();
         rx.setText(fmt(series[0][39])+"/s"); tx.setText(fmt(series[1][39])+"/s");
         total.setText(fmt(series[2][0]+series[2][1]));
-        down.update(series[0]); up.update(series[1]);
+        if (down!=null) { down.update(series[0]); up.update(series[1]); }
     }
     private final class Waves extends View {
         final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);

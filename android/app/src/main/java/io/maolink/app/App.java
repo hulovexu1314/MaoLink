@@ -35,25 +35,26 @@ public final class App extends Application {
     volatile int status = OFF;
     volatile MaoVpn owner;
     volatile Observer observer;
-    private long nextSmart, nextRefresh;
+    Runnable refreshTile;
+    long nextSmart;
+    private long nextRefresh;
     private int failures;
     volatile long statusRevision,logRevision;
     private final AtomicBoolean redraw = new AtomicBoolean();
     @Override public void onCreate() {
         super.onCreate();
+        load();
+        worker.scheduleWithFixedDelay(this::pulse,1,1,TimeUnit.SECONDS);
+    }
+    void load() {
+        loadError = "";
         worker.execute(() -> {
+            if (ready) return;
             try {
                 vault = new Vault(this);
-                JSONObject catalog = json(vault.get("catalog"));
+                JSONObject catalog = vault.loadCatalog();
                 catalog.remove("device");
                 state = catalog;
-                Set<String> inUse = new HashSet<>();
-                JSONArray entries = array(catalog,"subscriptions");
-                for (int i=0;i<entries.length();i++) {
-                    JSONObject entry = entries.getJSONObject(i);
-                    if (entry.has("blob")) inUse.add(entry.getString("blob"));
-                }
-                vault.prune(inUse);
                 try { traffic.load(vault); } catch (Exception e) { log(2,"本机流量历史未能载入"); }
                 try {
                     JSONObject selected=active(state);
@@ -64,10 +65,9 @@ public final class App extends Application {
                 log(1,"已载入本机设置");
                 ready = true;
             } catch (Exception e) {
-                loadError = "无法打开本机加密数据，未覆盖原文件。请解锁设备后重新启动。";
+                loadError = "无法读取订阅索引或本机加密数据，已保留原文件。请解锁设备或恢复索引后点此重试。";
             } finally { changed(); }
         });
-        worker.scheduleWithFixedDelay(this::pulse,1,1,TimeUnit.SECONDS);
     }
     void ui(Runnable action) { main.post(action); }
     void toast(String message) {
@@ -78,6 +78,7 @@ public final class App extends Application {
             redraw.set(false);
             Observer o = observer;
             if (o != null) o.changed();
+            if (refreshTile!=null) refreshTile.run();
         });
     }
     void tick() { ui(() -> { Observer o = observer; if (o != null) o.tick(); }); }
@@ -107,6 +108,13 @@ public final class App extends Application {
     }
     void commit(JSONObject next) throws Exception {
         vault.save("catalog",bytes(next));
+        if (state.optBoolean("unified",true)!=next.optBoolean("unified",true)) tests.reset();
+        JSONObject before=active(state), after=active(next);
+        if (before.optBoolean("smart")!=after.optBoolean("smart") ||
+                before.optInt("smartLevel",1)!=after.optInt("smartLevel",1)) {
+            nextSmart=0;
+            tests.preferenceChanged();
+        }
         state = next;
     }
     void offline() {
@@ -114,17 +122,34 @@ public final class App extends Application {
     }
     void save(Object... pairs) { edit(false,null,pairs); }
     void edit(boolean needsOff, Runnable done, Object... pairs) {
-        task(() -> {
-            if (needsOff) offline();
-            JSONObject next = set(copy(state),pairs);
-            if (next.has("policy")) set(next,"policy",Native.policy(next.getJSONObject("policy")));
-            if (needsOff && profile != null) {
-                new Core(this,profile,next,active(next),false,true).validate();
-            }
-            if (!next.optBoolean("keepHosts") && state.optBoolean("keepHosts")) traffic.clear(vault,true);
-            commit(next);
-            log(0,"设置已保存");
-        },done);
+        task(() -> applyEdit(needsOff,pairs),done);
+    }
+    void saveService(Profile expected,JSONObject previous,String id,Object binding) {
+        task(()->{
+            if (profile!=expected || !object(state,"policy").toString().equals(previous.toString()) ||
+                    ServiceRouting.stale(profile,binding))
+                throw new IllegalArgumentException("订阅或设置已变更，请重新选择服务出口");
+            JSONObject next=copy(previous), services=object(next,"services");
+            if ("".equals(binding)) services.remove(id); else set(services,id,binding);
+            applyEdit(true,"policy",set(next,"services",services));
+        },()->toast("服务分流已保存"));
+    }
+    void restorePolicy(JSONObject record,boolean services) {
+        // Lookup and commit on the same worker. A refresh may have evicted this
+        // version while the user was reading the confirmation dialog.
+        task(()->applyEdit(true,"policy",services?LocalVersions.services(state,record):LocalVersions.rules(state,record)),
+                ()->toast(services?"服务分流已恢复":"自定义规则已恢复"));
+    }
+    private void applyEdit(boolean needsOff,Object... pairs) throws Exception {
+        if (needsOff) offline();
+        JSONObject next = set(copy(state),pairs);
+        if (next.has("policy")) set(next,"policy",Native.policy(next.getJSONObject("policy")));
+        if (needsOff && profile != null) {
+            new Core(this,profile,next,active(next),false,true).validate();
+        }
+        if (!next.optBoolean("keepHosts") && state.optBoolean("keepHosts")) traffic.clear(vault,true);
+        commit(next);
+        log(0,"设置已保存");
     }
     void mode(String mode) {
         task(() -> {
@@ -133,45 +158,104 @@ public final class App extends Application {
                 throw new IllegalArgumentException("严格防泄漏使用全局代理；允许直连回退后才可切换路由模式");
             JSONObject next = set(copy(state),"mode",mode);
             Core c = core;
-            if (c != null) c.mode(mode);
+            if (c != null) applyMode(c,mode);
             try { commit(next); }
             catch (Exception failed) {
-                if (c != null) c.mode(ConnectionPolicy.mode(state));
+                if (c != null) applyMode(c,ConnectionPolicy.mode(state));
                 throw failed;
             }
             log(1,"路由模式已切换");
         },null);
     }
+    private void applyMode(Core c,String mode) {
+        try { c.mode(mode); }
+        catch (IllegalArgumentException uncertain) {
+            // The engine may have switched before its acknowledgement was lost.
+            // Retire both the session and its socket before another command.
+            MaoVpn.stop(this);
+            c.close();
+            throw new IllegalArgumentException("无法确认内核路由模式，已断开连接，请重新连接");
+        }
+    }
+    private static final class SelectorChange {
+        final String group, before, after;
+        final boolean automatic;
+        boolean writePending;
+        SelectorChange(Core engine,String group,boolean automatic,String after) throws Exception {
+            this.group=group;
+            this.automatic=automatic;
+            this.after=after;
+            before=engine.selection(group,automatic);
+        }
+        void apply(Core engine,String choice) throws Exception {
+            writePending=true;
+            engine.choose(group,choice);
+            writePending=false;
+            if (!choice.equals(engine.selection(group,automatic)))
+                throw new IllegalArgumentException("无法确认代理组的当前选择");
+        }
+    }
+    private void chooseAndSave(Core engine,JSONObject next,String group,String choice,boolean changeGroup) throws Exception {
+        // Snapshot every selector before the first write. The old group may
+        // itself use the target, so restoring only GLOBAL cannot undo a change.
+        SelectorChange[] changes = new SelectorChange[changeGroup ? 2 : 1];
+        changes[0] = new SelectorChange(engine,group,profile.automatic.contains(group),profile.runtimeChoice(group,choice));
+        if (changeGroup)
+            changes[1] = new SelectorChange(engine,engine.via.isEmpty() ? "GLOBAL" : engine.via,false,group);
+        int attempted=0;
+        try {
+            for (SelectorChange change : changes) {
+                ++attempted; // Even a timed-out request may have taken effect.
+                if (!change.before.equals(change.after)) change.apply(engine,change.after);
+            }
+            commit(next);
+        } catch (Exception failed) {
+            // A timed-out PUT or DELETE may still execute after any rollback.
+            // Retire that core immediately. If only a read-back or the local
+            // save failed, all writes completed and can be reversed safely.
+            boolean writePending=attempted>0 && changes[attempted-1].writePending;
+            boolean restored=!writePending;
+            while (!writePending && attempted>0) {
+                SelectorChange change=changes[--attempted];
+                if (change.before.equals(change.after)) continue;
+                try { change.apply(engine,change.before); }
+                catch (Exception uncertain) { restored=false; }
+            }
+            if (!restored) {
+                MaoVpn.stop(this);
+                engine.close();
+                throw new IllegalArgumentException("无法确认原代理组已恢复，已断开连接，请重新连接");
+            }
+            throw failed;
+        }
+    }
     void choose(Profile expected, String group, String choice, boolean automatic, Runnable done) {
+        final Core measured=automatic?core:null;
+        final long revision=statusRevision;
+        final int level=automatic?active(state).optInt("smartLevel",1):1;
+        final int epoch=tests.revision();
         task(() -> {
+            // Drop a stale recommendation if the user reconnected or changed
+            // the profile or sensitivity before this worker task began.
+            if (automatic && (measured!=core || revision!=statusRevision || profile!=expected || tests.revision()!=epoch ||
+                    status!=ON || active(state).optInt("smartLevel",1)!=level)) return;
             if (profile == null || expected != profile || status == STARTING || status == STOPPING)
                 throw new IllegalArgumentException("订阅或连接状态已变更，请重试");
             JSONObject next = copy(state), sub = active(next);
-            if (automatic && (!profile.automatic.isEmpty() || !sub.optBoolean("smart") || !profile.group(sub).equals(group) || core == null)) return;
+            if (automatic && (core==null || !Measures.eligible(profile,sub,group,choice,ConnectionPolicy.strict(state)))) return;
             if (!profile.groups.containsKey(group) || (!profile.groups.get(group).contains(choice) &&
                     !(choice.isEmpty() && profile.automatic.contains(group))))
                 throw new IllegalArgumentException("节点已失效，请重新选择");
-            if (ConnectionPolicy.strict(state) && ConnectionPolicy.directTarget(choice))
-                throw new IllegalArgumentException("严格保护禁止直连，请选择代理节点或代理组");
-            if (profile.automatic.contains(group) && profile.excluded(sub).contains(choice))
-                throw new IllegalArgumentException("此节点已从自动组排除");
-            String previous = profile.group(sub), prevChoice = profile.selected(sub);
+            if (!profile.allowed(group,choice,ConnectionPolicy.strict(state)) ||
+                    choice.isEmpty() && ConnectionPolicy.strict(state) && profile.first(group,true).isEmpty())
+                throw new IllegalArgumentException("严格保护下此选项没有可用代理，请重新选择");
+            String previous = profile.group(sub);
             set(sub,"group",group,"node",choice);
+            if (sub.has("mergedFrom")) set(sub,"mergePinned",!automatic && !choice.isEmpty());
             if (!automatic) sub.remove("smart");
             Core c = core;
-            try {
-                if (c != null) {
-                    c.choose(group,choice);
-                    if (!group.equals(previous)) c.choose(c.via.isEmpty() ? "GLOBAL" : c.via,group);
-                }
-                commit(next);
-            } catch (Exception failed) {
-                if (c != null) {
-                    c.choose(c.via.isEmpty() ? "GLOBAL" : c.via,previous);
-                    c.choose(previous,prevChoice);
-                }
-                throw failed;
-            }
+            if (c == null) commit(next);
+            else chooseAndSave(c,next,group,choice,!group.equals(previous));
             traffic.current = choice;
             nextSmart = SystemClock.elapsedRealtime()+300000;
             log(1,automatic ? "智能优选已切换节点" : "已选择节点");
@@ -206,6 +290,10 @@ public final class App extends Application {
             long now = SystemClock.elapsedRealtime();
             Core engine = core;
             JSONObject sub = active(state);
+            MaoVpn vpn=owner;
+            if (status==ON && vpn!=null && !vpn.verifyProtection()) return;
+            if (profile!=null && (observer!=null || tests.running || (status==ON && sub.optBoolean("smart"))))
+                tests.monitor(now);
             if (status == ON && engine != null) {
                 try {
                     if (!engine.alive()) throw new java.io.IOException();
@@ -219,7 +307,7 @@ public final class App extends Application {
                     }
                 }
                 if (profile != null && observer != null) {
-                    String name=profile.selected(sub);
+                    String name=profile.runtimeChoice(profile.group(sub),profile.selected(sub,ConnectionPolicy.strict(state)));
                     try {
                         if (name.isEmpty()) name=profile.group(sub);
                         for (int depth=0;depth<8 && !name.isEmpty() && !profile.protocols.containsKey(name);depth++) {
@@ -230,7 +318,8 @@ public final class App extends Application {
                         traffic.current=name;
                     } catch (Exception ignored) { traffic.current=""; }
                 }
-                if (profile != null && profile.automatic.isEmpty() && sub.optBoolean("smart") && now >= nextSmart && !tests.running) {
+                if (profile != null && profile.automatic.isEmpty() && sub.optBoolean("smart") &&
+                        now >= nextSmart && !tests.running && tests.stable(now)) {
                     nextSmart = now+300000;
                     tests.start(profile,null,true);
                 }

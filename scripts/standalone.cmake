@@ -26,10 +26,11 @@ set(export_notice "${EXPORT_DIR}/licenses.txt")
 set(dir "${CMAKE_CURRENT_BINARY_DIR}/bundle-cores")
 set(stage "${dir}/stage")
 set(inputs "${CORE_PATH}" "${CONCORD_PATH}" "${geo}/Country.mmdb" "${geo}/geosite.dat")
+core_commands(stage_cores "${stage}/core")
 add_custom_command(OUTPUT "${dir}/standalone.rc" "${dir}/standalone_data.hpp"
-  COMMAND ${CMAKE_COMMAND} -E make_directory "${stage}/core" "${stage}/licenses"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${stage}/licenses"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:MaoLinkService>" "${stage}/"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different ${inputs} "${stage}/core/"
+  ${stage_cores}
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${project_license}" "${stage}/licenses/MaoLink.txt"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${licenses} "${stage}/licenses/"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${lucide}" "${stage}/licenses/lucide.txt"

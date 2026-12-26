@@ -25,6 +25,15 @@ constexpr RuleType ruleActions[] = {
 QString field(const Json& entry, const char* key) {
     return QString::fromStdString(entry.value(key, ""));
 }
+bool unavailable(const Json& choice, const QStringList& groups, const Json& endpoints) {
+    const auto route = QString::fromStdString(ml::serviceTarget(choice));
+    if (route.startsWith("GROUP:"))
+        return !groups.contains(route.mid(6));
+    if (!route.startsWith("NODE:"))
+        return false;
+    const auto node = route.mid(5).toStdString();
+    return !endpoints.contains(node) || !ml::serviceNodeMatches(choice, endpoints.at(node));
+}
 
 // A checkable switch with a visible keyboard focus ring.
 class Switch final : public QPushButton {
@@ -69,6 +78,9 @@ class Editor final : public QWidget {
     QWidget* form = nullptr;
     QScrollArea* list = nullptr;
     QComboBox *kind = nullptr, *target = nullptr;
+    QMap<QString, QPushButton*> serviceButtons;
+    QStringList groupNames;
+    Json nodeEndpoints;
     QLineEdit *value = nullptr, *name = nullptr, *host = nullptr, *port = nullptr, *username = nullptr,
               *password = nullptr;
 
@@ -79,6 +91,127 @@ class Editor final : public QWidget {
         return landing ? !form->isHidden() : editing >= 0 || !value->text().trimmed().isEmpty();
     }
     bool enabled() const { return draft.value(enabledKey(), false); }
+
+    QString selection(const std::string& key, bool& missing) const {
+        const auto& services = draft.at("services");
+        if (!services.contains(key))
+            return {};
+        const auto& choice = services.at(key);
+        missing = unavailable(choice, groupNames, nodeEndpoints);
+        return QString::fromStdString(ml::serviceTarget(choice));
+    }
+    void refreshServices() {
+        for (auto it = serviceButtons.cbegin(); it != serviceButtons.cend(); ++it) {
+            const auto key = it.key().toStdString();
+            bool missing = false;
+            const auto route = selection(key, missing);
+            QString description = "跟随订阅";
+            for (const auto& action : ruleActions)
+                if (route == action.key)
+                    description = action.title;
+            if (route.startsWith("GROUP:") || route.startsWith("NODE:")) {
+                const bool group = route.startsWith("GROUP:");
+                const auto outbound = route.mid(group ? 6 : 5);
+                description = (missing ? "已失效，拒绝 · " : group ? "组 · " : "节点 · ") + outbound;
+            }
+            auto* button = it.value();
+            button->setText(button->fontMetrics().elidedText(description, Qt::ElideRight, 170).replace("&", "&&"));
+            button->setToolTip(description.toHtmlEscaped());
+            button->setAccessibleName(description);
+        }
+    }
+    void chooseService(const Json& category) {
+        const auto id = category.at("id").get<std::string>();
+        bool missing = false;
+        const auto selected = selection(id, missing);
+        auto* dlg = new QDialog(this);
+        dlg->setAttribute(Qt::WA_DeleteOnClose);
+        dlg->setWindowTitle("服务分流 · " + field(category, "name"));
+        dlg->resize(480, 480);
+        auto* panel = column(dlg, 10, 18, 16);
+        QStringList suffixes;
+        for (const auto& item : category.at("domains"))
+            suffixes << QString::fromStdString(item.get<std::string>());
+        panel->addWidget(label("匹配以下域名及子域名", "strong"));
+        panel->addWidget(label(suffixes.join(" · "), "muted", true));
+        auto* search = input("搜索代理组或节点", "Search");
+        panel->addWidget(search);
+        auto* choices = new QListWidget;
+        choices->setUniformItemSizes(true);
+        panel->addWidget(choices, 1);
+        auto add = [&](const QString& title, const QString& route) {
+            auto* option = new QListWidgetItem(title, choices);
+            option->setData(Qt::UserRole, route);
+            option->setToolTip(title.toHtmlEscaped());
+            if (!missing && route == selected)
+                choices->setCurrentItem(option);
+        };
+        add("跟随订阅", "");
+        for (const auto& action : ruleActions)
+            add(action.title, action.key);
+        for (const auto& group : groupNames)
+            add("组 · " + group, "GROUP:" + group);
+        for (const auto& [key, endpoint] : nodeEndpoints.items()) {
+            const auto node = QString::fromStdString(key);
+            add("节点 · " + node, "NODE:" + node);
+        }
+        if (!choices->currentItem())
+            panel->addWidget(label("原出口已失效，目前将拒绝这类请求。请重新选择。", "warning", true));
+        auto* actions = row();
+        panel->addLayout(actions);
+        actions->addStretch();
+        actions->addWidget(button("取消", [dlg] { dlg->reject(); }, "text"));
+        auto* ok = button("选择出口", [dlg] { dlg->accept(); }, "primary");
+        actions->addWidget(ok);
+        ok->setEnabled(choices->currentItem() != nullptr);
+        connect(choices, &QListWidget::currentItemChanged, dlg,
+                [ok](QListWidgetItem* item) { ok->setEnabled(item && !item->isHidden()); });
+        connect(search, &QLineEdit::textChanged, dlg, [choices,ok](const QString& text) {
+            for (int i = 0; i < choices->count(); ++i)
+                choices->item(i)->setHidden(!choices->item(i)->text().contains(text.trimmed(), Qt::CaseInsensitive));
+            ok->setEnabled(choices->currentItem() && !choices->currentItem()->isHidden());
+        });
+        connect(choices, &QListWidget::itemDoubleClicked, dlg, [dlg] { dlg->accept(); });
+        connect(dlg, &QDialog::accepted, this, [this,choices,id] {
+            if (!choices->currentItem() || choices->currentItem()->isHidden())
+                return;
+            auto route = choices->currentItem()->data(Qt::UserRole).toString().toStdString();
+            if (route.empty())
+                draft["services"].erase(id);
+            else if (route.starts_with("NODE:")) {
+                const auto binding = ml::serviceEndpointId(nodeEndpoints.at(route.substr(5)));
+                if (binding.empty()) {
+                    error("无法确认节点地址，请更新订阅或选择其他出口。");
+                    return;
+                }
+                draft["services"][id] = {{"target", route}, {"endpointId", binding}};
+            } else
+                draft["services"][id] = route;
+            refreshServices();
+            refresh();
+        });
+        dlg->open();
+    }
+    void serviceCard(QVBoxLayout* body) {
+        auto* card = surface();
+        body->addWidget(card);
+        auto* panel = column(card, 10, 16, 14);
+        panel->addWidget(label("服务分流", "h3"));
+        panel->addWidget(label("按常用域名分流，适用于所有订阅。自定义规则优先，其次是服务分流，最后是订阅规则。"
+                               "指定出口失效时拒绝对应请求。点右侧可查看域名和选择出口。", "muted", true));
+        for (const auto& entry : ml::serviceCatalog()) {
+            panel->addWidget(rule());
+            auto* line = row();
+            panel->addLayout(line);
+            line->addWidget(titleBlock(field(entry, "icon"), field(entry, "name"), field(entry, "examples")), 1);
+            const auto key = field(entry, "id");
+            auto* choice = button("", [this,entry] { chooseService(entry); }, "subtle", "ChevronDown", "service-" + key);
+            choice->setFixedWidth(214);
+            serviceButtons[key] = choice;
+            line->addWidget(choice);
+        }
+        refreshServices();
+    }
 
     void error(const QString& text, QWidget* focus = nullptr) {
         feedback->setText(text);
@@ -414,11 +547,17 @@ class Editor final : public QWidget {
     void syncMaster() { (enabled() ? on : off)->setChecked(true); }
 
   public:
-    Editor(Json settings, bool isLanding, Save submitDraft, Click probe = {}, bool testReady = false)
+    Editor(Json settings, bool isLanding, Save submitDraft, Click probe = {}, bool testReady = false,
+           const QStringList& groups = {}, const Json& endpoints = Json::object())
         : landing(isLanding), saved(std::move(settings)), draft(saved), save(std::move(submitDraft)),
           test(std::move(probe)), canTest(testReady) {
         setObjectName(landing ? "landingEditor" : "ruleEditor");
         auto* body = column(this, 11);
+        if (!landing) {
+            groupNames = groups;
+            nodeEndpoints = endpoints;
+            serviceCard(body);
+        }
         auto* options = surface("smart");
         body->addWidget(options);
         auto* panel = column(options, 12, 16, 14);
@@ -438,7 +577,7 @@ class Editor final : public QWidget {
         toggle->setFixedWidth(126);
         header->addWidget(
             landing ? titleBlock("Router", "落地代理 · SOCKS5 出口", "先经过所选节点，再经选定的落地代理访问目标。")
-                    : titleBlock("Waypoints", "自定义规则", "规则模式下自上而下匹配，自定义规则优先于订阅规则。"),
+                    : titleBlock("Waypoints", "自定义规则", "开关只控制下方规则。保存更改会同时保存服务分流。"),
             1);
         header->addWidget(toggle);
         auto* actionsRow = row(nullptr, 6);
@@ -461,6 +600,7 @@ class Editor final : public QWidget {
             [this] {
                 draft = saved;
                 syncMaster();
+                refreshServices();
                 clearForm();
                 renderList();
             },
@@ -496,8 +636,17 @@ class Editor final : public QWidget {
 };
 } // namespace
 
-QWidget* ruleEditor(const Json& settings, Save save) {
-    return new Editor(ml::normalizePolicy(settings), false, std::move(save));
+QStringList unavailableServices(const Json& selections, const QStringList& groups, const Json& endpoints) {
+    QStringList missing;
+    for (const auto& category : ml::serviceCatalog()) {
+        const auto key = category.at("id").get<std::string>();
+        if (selections.contains(key) && unavailable(selections.at(key), groups, endpoints))
+            missing << field(category, "name");
+    }
+    return missing;
+}
+QWidget* ruleEditor(const Json& settings, Save save, const QStringList& groups, const Json& endpoints) {
+    return new Editor(ml::normalizePolicy(settings), false, std::move(save), {}, false, groups, endpoints);
 }
 QWidget* landingEditor(const Json& settings, Save save, Click test, bool canTest) {
     return new Editor(ml::normalizePolicy(settings), true, std::move(save), std::move(test), canTest);

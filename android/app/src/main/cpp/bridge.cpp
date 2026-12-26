@@ -1,10 +1,14 @@
 #include "account_detail.hpp"
+#include "automatic_choices.hpp"
 #include "groups.hpp"
 #include "mm2.hpp"
 #include "node_dns.hpp"
+#include "node_health.hpp"
 #include "policy.hpp"
 #include "profile_crypto.hpp"
+#include "service_probe.hpp"
 #include "routing.hpp"
+#include "subscription_merge.hpp"
 #include <QByteArrayView>
 #include <QString>
 #include <jni.h>
@@ -155,11 +159,13 @@ Json runtime(Json config, const Json& options) {
     if (std::find(selectors.begin(), selectors.end(), groupName) == selectors.end())
         throw std::runtime_error("代理组已更新，请重新选择");
     ml::filterAutomaticGroups(groups, options.value("excluded", std::set<string>{}), config.at("proxies"));
+    const bool protectedConnection = options.value("protectedConnection", false);
+    if (protectedConnection)
+        ml::mobile::strictGroups(groups, config.at("proxies"));
     const auto primary = options.value("primary", selectors.front());
     auto exits = ml::addPolicy(config, options.at("policy"), selectors, primary, groupName, automaticOnly);
     // Resolve the initial selection before the listener accepts any traffic.
     const auto choice = options.value("choice", "");
-    const bool protectedConnection = options.value("protectedConnection", false);
     if (protectedConnection && ml::directTarget(choice))
         throw std::runtime_error("严格防泄漏需要选择真实代理节点或代理组");
     for (auto& group : config.at("proxy-groups")) {
@@ -185,12 +191,39 @@ Json runtime(Json config, const Json& options) {
 
 string transform(int op, const string& text, const Json& request) {
     switch (op) {
+    case 80: {
+        auto docs = Json::parse(text);
+        if (!docs.is_array())
+            throw std::runtime_error("订阅集合无效");
+        ml::SnapshotBuilder builder;
+        for (const auto& doc : docs)
+            builder.add(doc);
+        return builder.finish(false).yaml;
+    }
+    case 48: {
+        Json catalog = Json::array();
+        for (const auto& t : ml::probe::targets)
+            catalog.push_back({{"name", t.name}, {"host", t.host}, {"path", t.path}, {"service", *t.marker != 0}});
+        return catalog.dump();
+    }
+    case 49: {
+        const auto id = request.at("id").get<int>();
+        const auto status = request.at("code").get<int>();
+        const auto redirect = QByteArray::fromStdString(request.value("redirect", ""));
+        return ml::probe::verdict(id, status, QByteArray::fromStdString(text), redirect).toStdString();
+    }
     case 0:
         return readProfile(text, request).dump();
     case 1:
         return runtime(Json::parse(text), request).dump();
     case 2:
         return ml::normalizePolicy(Json::parse(text)).dump();
+    case 17:
+        return ml::serviceCatalog().dump();
+    case 6:
+        return ml::mobile::automaticChoices(Json::parse(text), request.get<std::set<string>>()).dump();
+    case 71:
+        return ml::health::update(Json::parse(text), request).dump();
     case 3:
     case 4: {
         auto files = mx::makeFiles(Json::parse(text).at("proxies"));

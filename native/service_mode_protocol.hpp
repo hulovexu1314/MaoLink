@@ -1,5 +1,6 @@
 #pragma once
 // Shared, Qt-free primitives. The service has no runtime dependency on the portable Qt directory.
+#include "windows_images.hpp"
 #include <windows.h>
 #include <bcrypt.h>
 #include <shlobj.h>
@@ -18,7 +19,10 @@ namespace fs = std::filesystem;
 using std::string;
 using std::wstring;
 inline constexpr auto serviceName = L"MaoLinkCore";
-inline constexpr auto hostFile = L"MaoLinkService.exe";
+inline constexpr auto hostFile = images::service;
+// The previous image is recognized only for reporting and explicit removal.
+inline constexpr auto legacyHostFile = L"MaoLinkService.exe";
+enum class ServiceImage { Unknown, Current, Legacy };
 inline constexpr auto pipeName = LR"(\\.\pipe\MaoLinkCore.v1)";
 inline constexpr DWORD maxBytes = 24 * 1024 * 1024;
 inline constexpr DWORD pipeRights = FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE;
@@ -45,20 +49,26 @@ inline fs::path directory() {
     std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> release(path, CoTaskMemFree);
     return fs::path(path) / L"MaoLink Service";
 }
-inline wstring servicePrefix() {
-    return L"\"" + (directory() / hostFile).wstring() + L"\" --service ";
+inline wstring servicePrefix(const wchar_t* file = hostFile) {
+    return L"\"" + (directory() / file).wstring() + L"\" --service ";
 }
-inline bool owned(SC_HANDLE svc, wstring* command = nullptr) {
+inline ServiceImage classifyService(std::wstring_view command) {
+    if (command.starts_with(servicePrefix()))
+        return ServiceImage::Current;
+    if (command.starts_with(servicePrefix(legacyHostFile)))
+        return ServiceImage::Legacy;
+    return ServiceImage::Unknown;
+}
+inline ServiceImage installedImage(SC_HANDLE svc, wstring* command = nullptr) {
     alignas(QUERY_SERVICE_CONFIGW) BYTE buffer[8192]{};
     DWORD bytes = 0;
     auto p = reinterpret_cast<QUERY_SERVICE_CONFIGW*>(buffer);
     if (!QueryServiceConfigW(svc, p, sizeof(buffer), &bytes) || p->dwServiceType != SERVICE_WIN32_OWN_PROCESS ||
-        !p->lpBinaryPathName || !std::wstring_view(p->lpBinaryPathName).starts_with(servicePrefix()) ||
-        !p->lpServiceStartName || _wcsicmp(p->lpServiceStartName, L"LocalSystem") != 0)
-        return false;
+        !p->lpBinaryPathName || !p->lpServiceStartName || _wcsicmp(p->lpServiceStartName, L"LocalSystem") != 0)
+        return ServiceImage::Unknown;
     if (command)
         *command = p->lpBinaryPathName;
-    return true;
+    return classifyService(p->lpBinaryPathName);
 }
 inline SERVICE_STATUS_PROCESS status(SC_HANDLE svc) {
     SERVICE_STATUS_PROCESS info{};
