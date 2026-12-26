@@ -2,6 +2,10 @@
 
 简体中文 · [English](CHANGELOG.en.md)
 
+## 未发布
+
+- MaoLink 的原创代码和文档改用 [MIT + No Capture 许可证（MITNC-1.1）](LICENSE)。本次变更不影响已发布版本和第三方组件的许可。
+
 ## [2.7.0 正式版](https://github.com/hulovexu1314/MaoLink/releases/tag/v2.7.0)
 
 这次更新让你能根据一周内的表现挑选节点，为不同服务指定出口，并在订阅更新后找回旧配置。Windows 和 Android 同时更新，Android 还新增了按应用代理和系统快捷开关。

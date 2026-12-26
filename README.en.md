@@ -131,6 +131,8 @@ The detailed [Windows guide](docs/windows.md) and [Android guide](android/README
 
 ## License
 
-MaoLink’s original code and documentation in this repository are licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). Section 2 excludes Anthropic and the other parties defined there from the license grant.
+MaoLink’s original code and documentation in this repository are covered by the [MIT + No Capture License (MITNC-1.1)](LICENSE). If Section 2 does not exclude you, this source-available license allows commercial use, modification, and redistribution under its terms. When redistributing, retain the copyright notice, full license text, SPDX identifier `LicenseRef-MITNC-1.1`, and any attribution or rights-management identifiers required by Section 1.
+
+The published [MaoLink 2.7.0 release](https://github.com/hulovexu1314/MaoLink/blob/v2.7.0/LICENSE) remains under the license shipped with it.
 
 Third-party components retain their own licenses. See the [Qt and proxy core notices](native/licenses/Qt-NOTICE.txt) and [third-party licenses](native/licenses/) for redistribution details.

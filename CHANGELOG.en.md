@@ -2,6 +2,10 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## Unreleased
+
+- MaoLink’s original code and documentation now use the [MIT + No Capture License (MITNC-1.1)](LICENSE). Licenses for existing releases and third-party components remain unchanged.
+
 ## [2.7.0 stable release](https://github.com/hulovexu1314/MaoLink/releases/tag/v2.7.0)
 
 You can now choose a server based on a week of performance data, route different services through different servers, and recover earlier configurations after a subscription update. The release covers Windows and Android, with per-app VPN controls and a Quick Settings tile on Android.

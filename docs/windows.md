@@ -199,6 +199,6 @@ Windows 的 `native/core_backend.hpp` 和 Android 的 `CoreBackend.java` 负责�
 
 ## 软件许可
 
-在「设置管理 → 应用 → 软件许可」查看随包许可。`licenses/MaoLink.txt` 包含 MaoLink 的 MITNC-1.0 许可全文。
+在「设置管理 → 应用 → 软件许可」打开 `licenses/MaoLink.txt`，查看当前安装版本的许可全文。从本分支构建的 Windows 单文件版和完整解压版均附带 MITNC-1.1。已发布的 2.7.0 安装包沿用其随附许可。
 
 Qt 6.8.3 使用 LGPL v3，Mihomo 使用 GPL v3，Concord 使用 GPL v3 或更高版本。发行包还包含 Qt 第三方组件、nlohmann/json、yaml-cpp、Lucide、Feather 和 flag-icons 的声明。静态版可在干净构建目录中通过 `build-standalone.ps1 -QtPrefix <兼容静态 Qt SDK 路径>` 重新链接。再分发时请一并提供相应源码和构建材料，详见 [Qt 和内核许可说明](https://github.com/hulovexu1314/MaoLink/blob/main/native/licenses/Qt-NOTICE.txt)。

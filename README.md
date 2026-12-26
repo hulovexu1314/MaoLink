@@ -129,6 +129,8 @@ Windows 和 Android 都依赖仓库外的 `../native-export/` 共享源码，单
 
 ## 许可证
 
-本仓库中 MaoLink 的原创代码和文档采用 [MIT + NO CLAUDE 许可证（MITNC-1.0）](LICENSE)。第 2 条将 Anthropic 及条款中列明的其他主体排除在授权范围之外。
+本仓库中 MaoLink 的原创代码和文档采用 [MIT + No Capture 许可证（MITNC-1.1）](LICENSE)。这是一份源码可用许可证。未被第 2 条排除的使用者可依条款商用、修改和再分发。再分发时请按第 1 条保留版权声明、完整许可文本、SPDX 标识 `LicenseRef-MITNC-1.1` 及相关署名和权利管理标识。
+
+已发布的 [MaoLink 2.7.0](https://github.com/hulovexu1314/MaoLink/blob/v2.7.0/LICENSE) 仍适用发布时随附的许可。
 
 第三方组件沿用各自的许可证。再分发说明见 [Qt 和内核许可说明](native/licenses/Qt-NOTICE.txt)及[许可文件目录](native/licenses/)。
